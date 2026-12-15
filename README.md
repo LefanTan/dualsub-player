@@ -21,28 +21,32 @@ click-to-look-up words from a bundled JMdict dictionary.
   offsets and font sizes in the subtitle settings popover.
 - **Word lookup**: the Japanese line is tokenized (NLTokenizer). Click a word → playback pauses and a card shows the
   reading, part of speech and English meanings, with deinflection of verb/adjective conjugations
-  (e.g. 忘れてた → 忘れる « -te iru « past). Shift-click to extend the selection to a phrase, or type into the
-  lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
+  (e.g. 忘れてた → 忘れる « -te iru « past). Drag across any characters, also across the line break of a
+  two-line subtitle; double-click a word; triple-click for the whole subtitle; shift-click or ⇧← / ⇧→ to
+  extend the selection; or type into the lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
   look up on hover, furigana for the whole line.
 
 ## AI translation and grammar
 
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
   translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
-  and key vocabulary. Answers are cached in `~/Library/Application Support/DualSubPlayer/explain`.
+  and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
+  Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
+  `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
 - **Translate with AI** (toolbar or Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
   with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
   video. That file becomes the default English track; the original English stays selectable. It follows the
   Japanese timing offset.
 - **Backend** (DualSub Player ▸ Settings): by default the app runs the Claude Code CLI (`claude -p`, no tools,
-  from a temp folder) so requests use your Claude subscription. Install Claude Code and run `claude` once to sign
-  in. Alternatively choose the Anthropic API (billed per token): API key stored in the Keychain, else
+  from a temp folder, no user settings, MCP servers or CLAUDE.md) so requests use your Claude subscription. It
+  finds `claude` on your PATH, or the copy that ships inside the Claude desktop app
+  (`~/Library/Application Support/Claude/claude-code/<version>/…`), or a path you set in Settings. Alternatively choose the Anthropic API (billed per token): API key stored in the Keychain, else
   `ANTHROPIC_API_KEY`, else `ant auth login`.
 
 ## Copying
 
-⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase
-(it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
+⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase,
+across both rows if needed (it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
 
 ## Keyboard
 

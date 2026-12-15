@@ -1,21 +1,15 @@
 import AppKit
 import Foundation
 
-struct GrammarPoint: Codable, Hashable { var form: String; var meaning: String; var notes: String? }
-struct VocabItem: Codable, Hashable { var word: String; var reading: String; var meaning: String }
-struct Explanation: Codable, Hashable {
-    var translation: String
-    var literal: String
-    var grammar: [GrammarPoint]
-    var vocab: [VocabItem]
-}
-
 struct ExplainState: Equatable {
     var line: String
+    var key: String
     var loading = true
-    var result: Explanation?
+    var text = ""            // Markdown, filled in as it streams
     var error: String?
     var fromCache = false
+    var timing: AITiming?
+    var model = AI.explainModel
 }
 
 struct TranslationProgress: Equatable {
@@ -68,39 +62,22 @@ enum Prompts {
     ]
 
     static let explainInstructions = """
-    You are a friendly, precise Japanese teacher. The student is watching a Japanese show with subtitles and \
-    paused on one line. Explain that line so they understand both what it means and how the grammar produces \
-    that meaning. Use the neighbouring lines only as context.
+    You are a friendly, precise Japanese teacher. A student watching a Japanese show paused on one subtitle line. \
+    Explain it so they understand both what it means and how the grammar produces that meaning. Use the neighbouring \
+    lines only as context. Write in English, concisely, in exactly this Markdown format and nothing else:
 
-    - translation: a natural English translation of the line.
-    - literal: a word-by-word gloss that keeps Japanese word order where it helps (e.g. "ground-meat and daikon buy-NMLZ forgot-had-SFP").
-    - grammar: each grammar point in the line, in order: the exact form as it appears (e.g. 忘れてた), what it is \
-    (e.g. "〜てた = casual contraction of 〜ていた, past progressive/resultative"), its meaning and nuance here; use \
-    notes for register (casual, rough, childish, feminine, Kansai, polite), sound changes and common pitfalls. \
-    Include sentence-final particles (わ, ぞ, よ, ね…), conjugations, contractions and set phrases. Skip trivial points.
-    - vocab: the content words a learner might not know, in dictionary form, with hiragana reading and a short meaning.
-    Be concise; write explanations in English.
+    **Translation:** a natural English translation
+    **Literal:** a word-by-word gloss keeping Japanese order (e.g. ground-meat and daikon buy-NMLZ forgot-had-SFP)
+
+    ## Grammar
+    - **exact form as it appears** — what it is and what it means here. Register and nuance (casual, rough, childish, \
+    feminine, Kansai, polite), sound changes, common pitfalls.
+    (one bullet per grammar point, in order: conjugations, contractions, particles incl. sentence-final ones like わ/ぞ/よ/ね, \
+    set phrases; skip trivial points)
+
+    ## Vocabulary
+    - **dictionary form** (hiragana reading) — short meaning
     """
-
-    static let explainSchema: [String: Any] = [
-        "type": "object",
-        "properties": [
-            "translation": ["type": "string"],
-            "literal": ["type": "string"],
-            "grammar": ["type": "array", "items": [
-                "type": "object",
-                "properties": ["form": ["type": "string"], "meaning": ["type": "string"], "notes": ["type": "string"]],
-                "required": ["form", "meaning", "notes"], "additionalProperties": false,
-            ]],
-            "vocab": ["type": "array", "items": [
-                "type": "object",
-                "properties": ["word": ["type": "string"], "reading": ["type": "string"], "meaning": ["type": "string"]],
-                "required": ["word", "reading", "meaning"], "additionalProperties": false,
-            ]],
-        ],
-        "required": ["translation", "literal", "grammar", "vocab"],
-        "additionalProperties": false,
-    ]
 }
 
 // MARK: - Episode translation
@@ -231,39 +208,85 @@ extension PlayerModel {
         explain(line: line)
     }
 
+    private func explainRequest(for line: String) -> (key: String, user: String) {
+        let (prev, next) = neighbours(of: line)
+        let model = AI.explainModel
+        let key = AICache.key([line, prev, next, "explain-md-v2", model])
+        let user = """
+        Previous line: \(prev.isEmpty ? "(none)" : prev.replacingOccurrences(of: "\n", with: " / "))
+        LINE TO EXPLAIN: \(line.replacingOccurrences(of: "\n", with: " / "))
+        Next line: \(next.isEmpty ? "(none)" : next.replacingOccurrences(of: "\n", with: " / "))
+        (From: \(current?.name ?? "a Japanese show"))
+        """
+        return (key, user)
+    }
+
+    static func cachedExplanation(_ key: String) -> String? {
+        AICache.load("explain", key).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     func explain(line: String) {
         if isPlaying { player.pause() }
-        let (prev, next) = neighbours(of: line)
-        let key = AICache.key([line, prev, next, "explain-v1"])
-        if let data = AICache.load("explain", key), let e = try? JSONDecoder().decode(Explanation.self, from: data) {
-            explainState = ExplainState(line: line, loading: false, result: e, fromCache: true)
+        let (key, user) = explainRequest(for: line)
+        if let text = Self.cachedExplanation(key) {
+            explainState = ExplainState(line: line, key: key, loading: false, text: text, fromCache: true)
             return
         }
-        explainState = ExplainState(line: line)
-        explainTask?.cancel()
-        explainTask = Task {
+        explainState = ExplainState(line: line, key: key, text: explainPartial[key] ?? "")
+        if prefetchKey == key { prefetchKey = nil }   // the prefetch becomes the visible request
+        if explainJobs[key] == nil { startExplainJob(key: key, line: line, user: user) }
+    }
+
+    /// Runs one streaming Explain request; updates the panel if it shows this line, and caches the answer.
+    private func startExplainJob(key: String, line: String, user: String) {
+        let model = AI.explainModel
+        explainJobs[key] = Task {
+            defer { explainJobs[key] = nil; explainPartial[key] = nil }
             do {
-                let user = """
-                Previous line: \(prev.isEmpty ? "(none)" : prev.replacingOccurrences(of: "\n", with: " / "))
-                LINE TO EXPLAIN: \(line.replacingOccurrences(of: "\n", with: " / "))
-                Next line: \(next.isEmpty ? "(none)" : next.replacingOccurrences(of: "\n", with: " / "))
-                (From: \(current?.name ?? "a Japanese show"))
-                """
-                let (json, usage) = try await AI.json(instructions: Prompts.explainInstructions, user: user, schema: Prompts.explainSchema)
-                let data = try JSONSerialization.data(withJSONObject: json)
-                let e = try JSONDecoder().decode(Explanation.self, from: data)
-                AICache.save("explain", key, data)
+                let (text, usage, timing) = try await AI.streamText(instructions: Prompts.explainInstructions, user: user, model: model) { text in
+                    Task { @MainActor in
+                        guard self.explainJobs[key] != nil else { return }
+                        self.explainPartial[key] = text
+                        if self.explainState?.key == key { self.explainState?.text = text }
+                    }
+                }
+                AICache.save("explain", key, Data(text.utf8))
                 aiUsageTotal = aiUsageTotal + usage
-                if explainState?.line == line { explainState = ExplainState(line: line, loading: false, result: e) }
+                NSLog("DualSub explain: %@ · %@", timing.summary, usage.summary)
+                if explainState?.key == key {
+                    explainState = ExplainState(line: line, key: key, loading: false, text: text, timing: timing, model: model)
+                }
             } catch is CancellationError {
             } catch {
-                if explainState?.line == line { explainState = ExplainState(line: line, loading: false, error: error.localizedDescription) }
+                if Task.isCancelled { return }
+                NSLog("DualSub explain error: %@", error.localizedDescription)
+                if explainState?.key == key {
+                    explainState?.loading = false
+                    explainState?.error = error.localizedDescription
+                }
             }
         }
     }
 
+    /// When playback pauses, quietly prepare the explanation of the line on screen (Settings → prefetch).
+    func didPause() {
+        guard prefetchExplain else { return }
+        guard let line = jaLine, !line.isEmpty else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)   // ignore brief pauses (seeking, stepping)
+            guard !self.isPlaying, self.jaLine == line else { return }
+            let (key, user) = self.explainRequest(for: line)
+            guard Self.cachedExplanation(key) == nil, self.explainJobs[key] == nil else { return }
+            // Only one prefetch at a time; drop the previous one unless it's now on screen.
+            if let old = self.prefetchKey, old != self.explainState?.key { self.explainJobs[old]?.cancel(); self.explainJobs[old] = nil }
+            self.prefetchKey = key
+            NSLog("DualSub explain: prefetching current line")
+            self.startExplainJob(key: key, line: line, user: user)
+        }
+    }
+
     func closeExplain() {
-        explainTask?.cancel()
+        if let key = explainState?.key, key != prefetchKey { explainJobs[key]?.cancel(); explainJobs[key] = nil }
         explainState = nil
     }
 

@@ -29,8 +29,8 @@ enum SelfTest {
                     log("tokens: \(toks.map(\.text))")
                     let idx = Int(ProcessInfo.processInfo.environment["DUALSUB_TOKEN"] ?? "0") ?? 0
                     if let tok = toks.filter(\.isWord).dropFirst(idx).first {
-                        let rows = ja.components(separatedBy: "\n")
-                        m.select(line: row, lineIndex: rows.count - 1, start: tok.offset, length: tok.text.count)
+                        let base = ja.count - row.count
+                        m.select(line: ja, lineIndex: 0, start: base + tok.offset, length: tok.text.count)
                         log("clicked '\(tok.text)' → query '\(m.lookupQuery)', \(m.results.count) results, first: \(m.results.first.map { "\($0.headword) [\($0.reading ?? "")] \($0.entry.senses.first?.g.joined(separator: "; ") ?? "")" } ?? "none"), playing=\(m.isPlaying)")
                     }
                 }
@@ -38,6 +38,7 @@ enum SelfTest {
                     MainActor.assumeIsolated {
                         log("after click: playing=\(m.isPlaying)")
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_AI"] == "1" { aiTests(out); return }
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_SELECT"] == "1" { selectTests(out); return }
                         snapshot(out)
                         keyTests()
                     }
@@ -85,19 +86,84 @@ enum SelfTest {
         m.closeLookup()
         _ = KeyHandler.handle(cmdC)
         log("⌘C without selection → pasteboard: \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " / ") ?? "nil")")
-        if let ja = m.jaLine { m.selectRange(line: ja.components(separatedBy: "\n").last!, lineIndex: ja.components(separatedBy: "\n").count - 1, start: 1, length: 4) }
+        if let ja = m.jaLine { m.selectRange(line: ja, lineIndex: 0, start: 1, length: 4) }
         _ = KeyHandler.handle(cmdC)
         log("⌘C after drag-style range select → pasteboard: \(NSPasteboard.general.string(forType: .string) ?? "nil")")
         m.closeLookup()
+        log("before G: prefetch=\(m.prefetchExplain) prefetchKey=\(m.prefetchKey ?? "-") jobs=\(m.explainJobs.count) playing=\(m.isPlaying)")
         _ = KeyHandler.handle(key("g", 5))
-        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["DUALSUB_AI_WAIT"] ?? "4") ?? 4)) {
-            MainActor.assumeIsolated {
-                let st = m.explainState
-                log("G → explain line=\(st?.line.replacingOccurrences(of: "\n", with: " / ") ?? "nil") loading=\(st?.loading ?? false) error=\(st?.error ?? "-") translation=\(st?.result?.translation ?? "-") grammar=\(st?.result?.grammar.count ?? 0) playing=\(m.isPlaying)")
-                snapshot(out)
-                log("done")
+        let t0 = Date()
+        var snapped = false
+        func poll() {
+            let st = m.explainState
+            let dt = Date().timeIntervalSince(t0)
+            log(String(format: "G +%.1fs", dt) + " → loading=\(st?.loading ?? false) error=\(st?.error ?? "-") chars=\(st?.text.count ?? 0) timing=\(st?.timing?.summary ?? "-") ready=\(st?.timing?.launch ?? -1) text=\(st?.text.prefix(90).replacingOccurrences(of: "\n", with: " ⏎ ") ?? "-")")
+            if !snapped, (st?.text.count ?? 0) > 150 { snapshot(out.replacingOccurrences(of: ".png", with: "-partial.png")); snapped = true }
+            if st?.loading == false || dt > 40 {
+                log("explain line=\(st?.line.replacingOccurrences(of: "\n", with: " / ") ?? "nil") playing=\(m.isPlaying)")
+                snapshot(out); log("done"); return
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { poll() } }
         }
+        poll()
+    }
+
+    /// Drives the subtitle with real (synthetic) mouse events: drag across the row break,
+    /// double-click, triple-click, shift-click and ⇧→.
+    static func selectTests(_ out: String) {
+        let m = PlayerModel.shared
+        m.closeLookup()
+        guard let ja = m.jaLine, let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }),
+              let content = w.contentView else { log("select: no line/window"); log("done"); return }
+        let frames = JapaneseLine.debugFrames
+        let chars = Array(ja)
+        log("select: line=\(ja.replacingOccurrences(of: "\n", with: " / ")) frames=\(frames.count) rows y=\(Set(frames.values.map { Int($0.midY) }).sorted())")
+        func pt(_ i: Int, dx: CGFloat = 0) -> NSPoint {
+            let f = frames[i]!
+            return NSPoint(x: f.midX + dx, y: content.bounds.height - f.midY)   // SwiftUI global (top-left) → window (bottom-left)
+        }
+        var t = ProcessInfo.processInfo.systemUptime
+        func send(_ type: NSEvent.EventType, _ p: NSPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) {
+            t += 0.02
+            let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: flags, timestamp: t, windowNumber: w.windowNumber,
+                                       context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+            NSApp.postEvent(e, atStart: false)
+        }
+        func click(_ i: Int, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) {
+            for c in 1...clicks { send(.leftMouseDown, pt(i), clicks: c, flags: flags); send(.leftMouseUp, pt(i), clicks: c, flags: flags) }
+        }
+        let sel = { "'\(m.selectedText)' query='\(m.lookupQuery)' results=\(m.results.count)" }
+        // 1. Drag from the 2nd-to-last character of row 1 to the 2nd character of row 2.
+        guard let nl = chars.firstIndex(of: "\n") else { log("select: single-row line, skipping drag test"); snapshot(out); log("done"); return }
+        let a = nl - 4, b = nl + 2
+        send(.leftMouseDown, pt(a))
+        for k in 1...8 {
+            let p0 = pt(a), p1 = pt(b)
+            send(.leftMouseDragged, NSPoint(x: p0.x + (p1.x - p0.x) * CGFloat(k) / 8, y: p0.y + (p1.y - p0.y) * CGFloat(k) / 8))
+        }
+        send(.leftMouseUp, pt(b))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated {
+            log("drag \(a)→\(b) across the row break → \(sel())")
+            snapshot(out.replacingOccurrences(of: ".png", with: "-drag.png"))
+            m.extendSelection(by: 1); log("⇧→ → \(sel())")
+            m.extendSelection(by: -1); m.extendSelection(by: -1); log("⇧← ⇧← → \(sel())")
+            m.closeLookup()
+            click(nl + 1, clicks: 2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated {
+                log("double-click row 2 start → \(sel())")
+                click(nl + 4, flags: .shift)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated {
+                    log("shift-click → \(sel())")
+                    m.closeLookup()
+                    click(2, clicks: 3)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated {
+                        log("triple-click → \(sel())")
+                        snapshot(out)
+                        log("done")
+                    } }
+                } }
+            } }
+        } }
     }
 
     static func snapshot(_ out: String) {

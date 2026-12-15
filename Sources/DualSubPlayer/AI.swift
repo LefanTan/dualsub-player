@@ -33,11 +33,47 @@ enum AI {
         }
     }
 
+    /// Model used for Explain ("sonnet" by default: first words in ~2 s; "opus" is slower but deeper).
+    static var explainModel: String { UserDefaults.standard.string(forKey: "explainModel") ?? "sonnet" }
+
+    /// Streams a plain-text (Markdown) answer. `onText` gets the whole text so far.
+    static func streamText(instructions: String, user: String, model: String, effort: String = "low", timeout: TimeInterval = 90,
+                           onText: @escaping @Sendable (String) -> Void) async throws -> (String, ClaudeClient.Usage, AITiming) {
+        let t0 = Date()
+        if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] == "1" {
+            let text = MockAI.explainMarkdown
+            onText(text)
+            return (text, ClaudeClient.Usage(input: 1000, output: 300, cacheRead: 0, cacheWrite: 0), AITiming(firstText: 0, total: 0))
+        }
+        switch backend {
+        case .claudeCode:
+            return try await ClaudeCodeCLI.shared.stream(system: instructions, user: user, model: model, effort: effort, timeout: timeout, onText: onText)
+        case .api:
+            let id = ["opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"][model] ?? "claude-sonnet-5-5"
+            let (text, usage) = try await ClaudeClient.shared.text(system: instructions, user: user, model: id, effort: effort)
+            onText(text)
+            let dt = Date().timeIntervalSince(t0)
+            return (text, usage, AITiming(firstText: dt, total: dt))
+        }
+    }
+
     static func statusDescription() -> String {
         switch backend {
         case .claudeCode: return ClaudeCodeCLI.shared.statusDescription()
         case .api: return "Credentials: " + ClaudeClient.shared.credentialSource()
         }
+    }
+}
+
+struct AITiming: Equatable {
+    var launch: Double = 0      // process started → CLI ready (init event)
+    var firstText: Double? = nil
+    var total: Double = 0
+    var summary: String {
+        var parts: [String] = []
+        if let f = firstText { parts.append(String(format: "first words %.1f s", f)) }
+        parts.append(String(format: "done %.1f s", total))
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -47,7 +83,7 @@ final class ClaudeCodeCLI: @unchecked Sendable {
     static let shared = ClaudeCodeCLI()
 
     enum CLIError: LocalizedError {
-        case notInstalled, notLoggedIn(String), usageLimit(String), failed(String), badOutput(String)
+        case notInstalled, notLoggedIn(String), usageLimit(String), failed(String), badOutput(String), timedOut(Int)
         var errorDescription: String? {
             switch self {
             case .notInstalled:
@@ -56,6 +92,7 @@ final class ClaudeCodeCLI: @unchecked Sendable {
             case .usageLimit(let m): return "Your Claude plan's usage limit is reached: \(m)"
             case .failed(let m): return "Claude Code failed: \(m)"
             case .badOutput(let m): return "Unexpected output from Claude Code: \(m)"
+            case .timedOut(let s): return "Claude didn't answer within \(s) seconds, so I stopped waiting. Check your connection or your plan's usage, then try again."
             }
         }
     }
@@ -63,8 +100,23 @@ final class ClaudeCodeCLI: @unchecked Sendable {
     private var helpText: String?
     private let lock = NSLock()
 
+    private var foundExecutable: String?
+
+    /// Finds `claude` once per launch and loads `--help`, so the first Explain doesn't pay for it.
+    func warmUp() {
+        guard let exe = executable() else { return }
+        _ = supports("--tools", exe: exe)
+    }
+
     func executable() -> String? {
         if let p = UserDefaults.standard.string(forKey: "claudePath"), !p.isEmpty, FileManager.default.isExecutableFile(atPath: p) { return p }
+        if let p = lock.withLock({ foundExecutable }), FileManager.default.isExecutableFile(atPath: p) { return p }
+        let p = searchExecutable()
+        lock.withLock { foundExecutable = p }
+        return p
+    }
+
+    private func searchExecutable() -> String? {
         if let p = ProcessInfo.processInfo.environment["DUALSUB_CLAUDE_PATH"], FileManager.default.isExecutableFile(atPath: p) { return p }
         let home = NSHomeDirectory()
         let candidates = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude",
@@ -74,6 +126,24 @@ final class ClaudeCodeCLI: @unchecked Sendable {
         if let p = try? run("/bin/zsh", ["-lc", "command -v claude"], stdin: nil, timeout: 10).out
             .trimmingCharacters(in: .whitespacesAndNewlines), p.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: p) {
             return p
+        }
+        // The Claude desktop app bundles Claude Code (signed in with the same Claude account):
+        // ~/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude
+        return Self.bundledClaudeCode()
+    }
+
+    static func bundledClaudeCode() -> String? {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/Claude/claude-code")
+        let versions = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.first?.isNumber == true }
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+        for v in versions {
+            let vdir = root.appendingPathComponent(v)
+            for build in (try? fm.contentsOfDirectory(atPath: vdir.path)) ?? [] {
+                let exe = vdir.appendingPathComponent(build).appendingPathComponent("claude.app/Contents/MacOS/claude").path
+                if fm.isExecutableFile(atPath: exe) { return exe }
+            }
         }
         return nil
     }
@@ -114,6 +184,103 @@ final class ClaudeCodeCLI: @unchecked Sendable {
 
         let result = try await runAsync(exe, args, stdin: prompt, timeout: 900)
         return try parse(result.out, stderr: result.err, status: result.status)
+    }
+
+    /// Headless call with `--output-format stream-json --include-partial-messages`, so text shows up as it is written.
+    func stream(system: String, user: String, model: String, effort: String, timeout: TimeInterval,
+                onText: @escaping @Sendable (String) -> Void) async throws -> (String, ClaudeClient.Usage, AITiming) {
+        guard let exe = executable() else { throw CLIError.notInstalled }
+        var args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--system-prompt", system]
+        if supports("--include-partial-messages", exe: exe) { args.append("--include-partial-messages") }
+        if supports("--tools", exe: exe) { args += ["--tools", ""] }
+        if supports("--no-session-persistence", exe: exe) { args.append("--no-session-persistence") }
+        if supports("--strict-mcp-config", exe: exe) { args.append("--strict-mcp-config") }
+        if supports("--setting-sources", exe: exe) { args += ["--setting-sources", ""] }   // no user/project settings, hooks or CLAUDE.md
+        if supports("--disable-slash-commands", exe: exe) { args.append("--disable-slash-commands") }
+        if supports("--effort", exe: exe) { args += ["--effort", effort] }
+
+        let t0 = Date()
+        let state = StreamState()
+        let p = makeProcess(exe, args)
+        let out = Pipe(), err = Pipe(), inp = Pipe()
+        p.standardOutput = out; p.standardError = err; p.standardInput = inp
+        let errBuf = DataBox()
+        out.fileHandleForReading.readabilityHandler = { h in
+            for line in state.feed(h.availableData) {
+                guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+                if let text = state.handle(obj, elapsed: Date().timeIntervalSince(t0)) { onText(text) }
+            }
+        }
+        err.fileHandleForReading.readabilityHandler = { errBuf.append($0.availableData) }
+
+        let status: Int32 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int32, Error>) in
+                p.terminationHandler = { proc in
+                    out.fileHandleForReading.readabilityHandler = nil
+                    err.fileHandleForReading.readabilityHandler = nil
+                    let rest = out.fileHandleForReading.readDataToEndOfFile()
+                    for line in state.feed(rest + Data("\n".utf8)) {
+                        if let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] {
+                            if let text = state.handle(obj, elapsed: Date().timeIntervalSince(t0)) { onText(text) }
+                        }
+                    }
+                    errBuf.append(err.fileHandleForReading.readDataToEndOfFile())
+                    c.resume(returning: proc.terminationStatus)
+                }
+                do {
+                    try p.run()
+                    DispatchQueue.global().async {
+                        inp.fileHandleForWriting.write(Data(user.utf8))
+                        try? inp.fileHandleForWriting.close()
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                        if p.isRunning { state.markTimedOut(); p.terminate() }
+                    }
+                } catch {
+                    c.resume(throwing: CLIError.failed(error.localizedDescription))
+                }
+            }
+        } onCancel: {
+            if p.isRunning { p.terminate() }
+        }
+        try Task.checkCancellation()
+        let snap = state.snapshot()
+        var timing = snap.timing
+        timing.total = Date().timeIntervalSince(t0)
+        NSLog("DualSub explain timing: model=%@ ready=%.2fs firstText=%@ total=%.2fs exit=%d", model, timing.launch,
+              timing.firstText.map { String(format: "%.2fs", $0) } ?? "-", timing.total, status)
+        if snap.timedOut { throw CLIError.timedOut(Int(timeout)) }
+        if let result = snap.result {
+            if let e = Self.error(fromResult: result) { throw e }
+            let text = snap.text.isEmpty ? (result["result"] as? String ?? "") : snap.text
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw CLIError.badOutput("empty answer") }
+            return (text, Self.usage(from: result), timing)
+        }
+        let msg = (errBuf.string + "\n" + snap.raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        NSLog("DualSub explain failed: exit=%d stderr=%@", status, String(msg.prefix(500)))
+        if msg.localizedCaseInsensitiveContains("login") || msg.localizedCaseInsensitiveContains("auth") { throw CLIError.notLoggedIn(String(msg.prefix(200))) }
+        throw CLIError.failed("exit status \(status)" + (msg.isEmpty ? "" : ": " + String(msg.prefix(300))))
+    }
+
+    static func usage(from obj: [String: Any]) -> ClaudeClient.Usage {
+        var usage = ClaudeClient.Usage()
+        if let u = obj["usage"] as? [String: Any] {
+            usage.input = u["input_tokens"] as? Int ?? 0
+            usage.output = u["output_tokens"] as? Int ?? 0
+            usage.cacheRead = u["cache_read_input_tokens"] as? Int ?? 0
+            usage.cacheWrite = u["cache_creation_input_tokens"] as? Int ?? 0
+        }
+        return usage
+    }
+
+    /// The error a `result` event reports (`is_error` / non-success `subtype`), if any.
+    static func error(fromResult obj: [String: Any]) -> CLIError? {
+        let resultText = obj["result"] as? String ?? ""
+        guard obj["is_error"] as? Bool == true || (obj["subtype"] as? String).map({ $0 != "success" }) == true else { return nil }
+        let low = resultText.lowercased()
+        if low.contains("login") || low.contains("api key") || low.contains("authenticat") { return .notLoggedIn(resultText) }
+        if low.contains("limit") { return .usageLimit(resultText) }
+        return .failed(resultText.isEmpty ? (obj["subtype"] as? String ?? "error") : String(resultText.prefix(300)))
     }
 
     private func parse(_ out: String, stderr: String, status: Int32) throws -> (Any, ClaudeClient.Usage) {
@@ -165,8 +332,9 @@ final class ClaudeCodeCLI: @unchecked Sendable {
         p.arguments = args
         p.currentDirectoryURL = Self.workDir   // never inside a project
         var env = ProcessInfo.processInfo.environment
-        env.removeValue(forKey: "ANTHROPIC_API_KEY")       // use the subscription login, not an API key
-        env.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
+        // Use the subscription login, not an API key, and don't inherit settings meant for
+        // another Claude Code process (e.g. when DualSub was started from a Claude Code session).
+        for k in env.keys where k.hasPrefix("ANTHROPIC_") || k.hasPrefix("CLAUDE") { env.removeValue(forKey: k) }
         let extra = ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         env["PATH"] = (extra + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
         p.environment = env
@@ -220,6 +388,67 @@ final class ClaudeCodeCLI: @unchecked Sendable {
     }
 }
 
+/// Collects stream-json events from the CLI (called from pipe callbacks, so it locks).
+final class StreamState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = Data()
+    private var text = ""
+    private var sawDeltas = false
+    private var result: [String: Any]?
+    private var timing = AITiming()
+    private var timedOut = false
+    private var raw = ""
+
+    func feed(_ d: Data) -> [Data] {
+        lock.lock(); defer { lock.unlock() }
+        pending.append(d)
+        var lines: [Data] = []
+        while let nl = pending.firstIndex(of: 0x0A) {
+            let line = pending[pending.startIndex..<nl]
+            pending = Data(pending[(nl + 1)...])
+            if !line.isEmpty { lines.append(Data(line)) }
+        }
+        return lines
+    }
+
+    /// Returns the full text so far when this event added text.
+    func handle(_ obj: [String: Any], elapsed: Double) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        switch obj["type"] as? String {
+        case "system":
+            if obj["subtype"] as? String == "init", timing.launch == 0 { timing.launch = elapsed }
+        case "stream_event":
+            guard let ev = obj["event"] as? [String: Any], ev["type"] as? String == "content_block_delta",
+                  let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
+                  let t = delta["text"] as? String else { return nil }
+            sawDeltas = true
+            if timing.firstText == nil { timing.firstText = elapsed }
+            text += t
+            return text
+        case "assistant":
+            // Whole message (older CLIs without partial messages).
+            guard !sawDeltas, let msg = obj["message"] as? [String: Any], let content = msg["content"] as? [[String: Any]] else { return nil }
+            let t = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            guard !t.isEmpty else { return nil }
+            if timing.firstText == nil { timing.firstText = elapsed }
+            text += t
+            return text
+        case "result":
+            result = obj
+        default:
+            if raw.count < 2000, let d = try? JSONSerialization.data(withJSONObject: obj) { raw += String(decoding: d, as: UTF8.self) + "\n" }
+        }
+        return nil
+    }
+
+    func markTimedOut() { lock.withLock { timedOut = true } }
+
+    func snapshot() -> (text: String, result: [String: Any]?, timing: AITiming, timedOut: Bool, raw: String) {
+        lock.lock(); defer { lock.unlock() }
+        return (text, result, timing, timedOut, raw)
+    }
+}
+
 final class DataBox: @unchecked Sendable {
     private var data = Data()
     private let lock = NSLock()
@@ -229,6 +458,17 @@ final class DataBox: @unchecked Sendable {
 
 /// Deterministic fake responses (DUALSUB_AI_MOCK=1) for testing the UI without an AI call.
 enum MockAI {
+    static let explainMarkdown = """
+    **Translation:** [mock] Oh no! I forgot to buy the ground meat and daikon!
+    **Literal:** [mock] not-good! ground-meat and daikon buy-NMLZ forgot-had-SFP
+
+    ## Grammar
+    - **忘れてた** — = 忘れていた, casual contraction of 〜ていた ("had forgotten"). Dropping い is standard in casual speech.
+    - **わ** — sentence-final particle; soft, feminine-sounding emphasis here.
+
+    ## Vocabulary
+    - **ひき肉** (ひきにく) — ground meat
+    """
     static func respond(user: String, schema: [String: Any]) -> (Any, ClaudeClient.Usage) {
         let usage = ClaudeClient.Usage(input: 1200, output: 300, cacheRead: 0, cacheWrite: 0)
         let props = schema["properties"] as? [String: Any] ?? [:]

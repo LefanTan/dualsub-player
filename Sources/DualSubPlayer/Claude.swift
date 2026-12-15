@@ -20,7 +20,8 @@ final class ClaudeClient: @unchecked Sendable {
             (Double(input) * 4 + Double(output) * 20 + Double(cacheRead) * 0.2 + Double(cacheWrite) * 5) / 1_000_000
         }
         var summary: String {
-            String(format: "%@ in · %@ out · %@ cached · ≈$%.2f", k(input + cacheWrite), k(output), k(cacheRead), dollars)
+            String(format: "%@ in · %@ out · %@ cached · ≈$%.2f%@", k(input + cacheWrite), k(output), k(cacheRead), dollars,
+                   AI.backend == .claudeCode ? " API-equivalent (uses your plan)" : "")
         }
         private func k(_ n: Int) -> String { n >= 1000 ? String(format: "%.1fk", Double(n) / 1000) : "\(n)" }
     }
@@ -136,7 +137,27 @@ final class ClaudeClient: @unchecked Sendable {
             "output_config": ["effort": effort, "format": ["type": "json_schema", "schema": schema]],
             "messages": [["role": "user", "content": user]],
         ]
-        let payload = try JSONSerialization.data(withJSONObject: body)
+        let (text, usage) = try await sendWithRetry(try JSONSerialization.data(withJSONObject: body))
+        guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
+            throw ClaudeError.badResponse("output was not valid JSON")
+        }
+        return (json, usage)
+    }
+
+    /// Plain-text request (used for Explain on the API backend).
+    func text(system: String, user: String, model: String, effort: String = "low", maxTokens: Int = 4000) async throws -> (String, Usage) {
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": maxTokens,
+            "fallbacks": "default",
+            "system": system,
+            "output_config": ["effort": effort],
+            "messages": [["role": "user", "content": user]],
+        ]
+        return try await sendWithRetry(try JSONSerialization.data(withJSONObject: body))
+    }
+
+    private func sendWithRetry(_ payload: Data) async throws -> (String, Usage) {
         var attempt = 0
         while true {
             attempt += 1
@@ -152,7 +173,7 @@ final class ClaudeClient: @unchecked Sendable {
         }
     }
 
-    private func send(_ payload: Data) async throws -> (Any, Usage) {
+    private func send(_ payload: Data) async throws -> (String, Usage) {
         var req = URLRequest(url: Self.endpoint, timeoutInterval: 600)
         req.httpMethod = "POST"
         req.httpBody = payload
@@ -197,9 +218,6 @@ final class ClaudeClient: @unchecked Sendable {
         }
         let text = (obj["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }.joined()
-        guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
-            throw ClaudeError.badResponse("output was not valid JSON")
-        }
-        return (json, usage)
+        return (text, usage)
     }
 }

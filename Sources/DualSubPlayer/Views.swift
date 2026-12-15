@@ -264,78 +264,139 @@ struct JapaneseLine: View {
     @EnvironmentObject var model: PlayerModel
     var text: String
     var fontSize: CGFloat
-    @State private var hovered: Int?          // token offset under the mouse
-    @State private var frames: [Int: [Int: CGRect]] = [:]   // row → char index → frame
-    @State private var dragAnchor: (row: Int, char: Int)?
+    @State private var hovered: Int?                 // global offset of the token under the mouse
+    @State private var frames: [Int: CGRect] = [:]   // global char index → frame in "jaLine" space
+    @State private var dragAnchor: Int?
+    /// Character frames in window coordinates, for the self-test's synthetic mouse events.
+    nonisolated(unsafe) static var debugFrames: [Int: CGRect] = [:]
+
+    /// Rows of the cue with the global character offset each row starts at (rows are joined by "\n").
+    private var rows: [(text: String, base: Int)] {
+        var out: [(String, Int)] = []
+        var base = 0
+        for r in text.components(separatedBy: "\n") { out.append((r, base)); base += r.count + 1 }
+        return out
+    }
 
     var body: some View {
-        let rows = text.components(separatedBy: "\n")
         VStack(spacing: 2) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(spacing: 0) {
-                    if model.showFurigana, let r = JMDict.reading(of: row), r != row {
+                    if model.showFurigana, let r = JMDict.reading(of: row.text), r != row.text {
                         Text(r).font(.system(size: fontSize * 0.45)).foregroundStyle(.white.opacity(0.75))
                     }
-                    rowView(row, rowIndex: idx)
+                    rowView(row.text, base: row.base)
                 }
             }
         }
+        .onPreferenceChange(CharFramesKey.self) { frames = $0; JapaneseLine.debugFrames = $0 }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
+        .contentShape(Rectangle())
+        // One gesture for the whole cue: click = word, double-click = exact word, triple-click = whole
+        // subtitle, shift-click = extend, drag = any range (also across rows and wrapped lines).
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { v in
+                    let dist = hypot(v.translation.width, v.translation.height)
+                    guard dist >= 4 || dragAnchor != nil, let start = charIndex(at: v.startLocation), let end = charIndex(at: v.location) else { return }
+                    dragAnchor = start
+                    model.selectRange(line: text, lineIndex: 0, start: min(start, end), length: abs(end - start) + 1)
+                }
+                .onEnded { v in
+                    if dragAnchor != nil {
+                        model.lookup(phrase: model.selectedText)
+                    } else if let i = charIndex(at: v.location, strict: true) {
+                        click(at: i, count: NSApp.currentEvent?.clickCount ?? 1, shift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.shift))
+                    }
+                    dragAnchor = nil
+                }
+        )
         .contextMenu {
             if model.selection != nil { Button("Copy Selection  “\(model.selectedText)”") { model.copyText(model.selectedText, label: "selection") } }
             Button("Copy Japanese") { model.copyText(text, label: "Japanese line") }
             if let en = model.enLine { Button("Copy English") { model.copyText(en, label: "English line") } }
             Button("Copy Both") { model.copyText([text, model.enLine].compactMap { $0 }.joined(separator: "\n"), label: "both lines") }
             Divider()
+            Button("Select Whole Subtitle") { click(at: 0, count: 3, shift: false) }
             Button("Explain Grammar (G)") { model.explain(line: text) }
             Button("Search jisho.org") { model.openJisho(model.selection != nil ? model.selectedText : text) }
         }
     }
 
-    func rowView(_ row: String, rowIndex: Int) -> some View {
+    func click(at i: Int, count: Int, shift: Bool) {
+        let chars = Array(text)
+        guard i < chars.count, chars[i] != "\n" else { return }
+        if count >= 3 {
+            model.selectRange(line: text, lineIndex: 0, start: 0, length: chars.count)
+            model.lookup(phrase: model.selectedText)
+            return
+        }
+        guard let tok = token(at: i) else { return }
+        if count == 2 {
+            model.selectRange(line: text, lineIndex: 0, start: tok.start, length: tok.length)
+            model.lookup(phrase: model.selectedText)
+        } else {
+            model.select(line: text, lineIndex: 0, start: tok.start, length: tok.length, extend: shift)
+        }
+    }
+
+    /// The tokenizer's word containing global character `i`.
+    func token(at i: Int) -> (start: Int, length: Int)? {
+        for row in rows where i >= row.base && i < row.base + row.text.count {
+            let local = i - row.base
+            if let t = JMDict.tokenize(row.text).first(where: { local >= $0.offset && local < $0.offset + $0.text.count }) {
+                return (row.base + t.offset, t.text.count)
+            }
+            return (i, 1)
+        }
+        return nil
+    }
+
+    /// Character-precise hit test across rows and wrapped line fragments: pick the visual line by y,
+    /// then the character by x (clamped to the ends of that line).
+    func charIndex(at p: CGPoint, strict: Bool = false) -> Int? {
+        guard !frames.isEmpty else { return nil }
+        if strict { return frames.first(where: { $0.value.insetBy(dx: 0, dy: -3).contains(p) })?.key }
+        // Group characters into visual lines by their vertical centre.
+        var lines: [(minY: CGFloat, maxY: CGFloat, items: [(Int, CGRect)])] = []
+        for (k, f) in frames.sorted(by: { $0.key < $1.key }) {
+            if let j = lines.firstIndex(where: { abs(($0.minY + $0.maxY) / 2 - f.midY) < f.height / 2 }) {
+                lines[j].items.append((k, f))
+            } else {
+                lines.append((f.minY, f.maxY, [(k, f)]))
+            }
+        }
+        guard let line = lines.min(by: { dy(p.y, $0.minY, $0.maxY) < dy(p.y, $1.minY, $1.maxY) }) else { return nil }
+        let items = line.items.sorted { $0.1.minX < $1.1.minX }
+        if let hit = items.first(where: { p.x >= $0.1.minX && p.x < $0.1.maxX }) { return hit.0 }
+        return p.x < (items.first?.1.minX ?? 0) ? items.first?.0 : items.last?.0
+    }
+
+    private func dy(_ y: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { y < lo ? lo - y : (y > hi ? y - hi : 0) }
+
+    func rowView(_ row: String, base: Int) -> some View {
         let chars = Array(row)
         let tokens = JMDict.tokenize(row)
         var tokenAt = [Int](repeating: 0, count: chars.count)
         for (ti, t) in tokens.enumerated() { for k in t.offset ..< min(chars.count, t.offset + t.text.count) { tokenAt[k] = ti } }
-        let space = "jaRow\(rowIndex)"
         return FlowLayout(spacing: 0) {
             ForEach(Array(chars.enumerated()), id: \.offset) { ci, ch in
-                charView(ch, ci: ci, token: tokens.isEmpty ? nil : tokens[tokenAt[ci]], row: row, rowIndex: rowIndex)
+                charView(ch, gi: base + ci, token: tokens.isEmpty ? nil : tokens[tokenAt[ci]], base: base)
                     .background(GeometryReader { g in
-                        Color.clear.preference(key: CharFramesKey.self, value: [ci: g.frame(in: .named(space))])
+                        Color.clear.preference(key: CharFramesKey.self, value: [base + ci: g.frame(in: .global)])
                     })
             }
         }
-        .coordinateSpace(name: space)
-        .onPreferenceChange(CharFramesKey.self) { frames[rowIndex] = $0 }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .named(space))
-                .onChanged { v in
-                    guard let f = frames[rowIndex], let start = nearest(v.startLocation, f), let end = nearest(v.location, f) else { return }
-                    dragAnchor = (rowIndex, start)
-                    let lo = min(start, end), hi = max(start, end)
-                    model.selectRange(line: row, lineIndex: rowIndex, start: lo, length: hi - lo + 1)
-                }
-                .onEnded { _ in
-                    if dragAnchor != nil { model.lookup(phrase: model.selectedText) }
-                    dragAnchor = nil
-                }
-        )
-    }
-
-    func nearest(_ p: CGPoint, _ f: [Int: CGRect]) -> Int? {
-        if let hit = f.first(where: { $0.value.insetBy(dx: 0, dy: -6).contains(p) }) { return hit.key }
-        return f.min { hypot($0.value.midX - p.x, $0.value.midY - p.y) < hypot($1.value.midX - p.x, $1.value.midY - p.y) }?.key
     }
 
     @ViewBuilder
-    func charView(_ ch: Character, ci: Int, token tok: JMDict.Token?, row: String, rowIndex: Int) -> some View {
-        let sel = model.selection
-        let isSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && ci >= $0.start && ci < $0.start + $0.length } ?? false
-        let isFirstSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && ci == $0.start } ?? false
-        let isWord = tok?.isWord ?? false
-        let hover = tok.map { hovered == $0.offset && $0.isWord } ?? false
+    func charView(_ ch: Character, gi: Int, token tok: JMDict.Token?, base: Int) -> some View {
+        let sel = model.selection.flatMap { $0.line == text ? $0 : nil }
+        let isSelected = sel.map { gi >= $0.start && gi < $0.start + $0.length } ?? false
+        let isFirstSelected = sel?.start == gi
+        let tokStart = tok.map { base + $0.offset }
+        let hover = tok.map { _ in hovered == tokStart && tok!.isWord } ?? false
         Text(String(ch))
             .font(.system(size: fontSize, weight: .semibold))
             .foregroundStyle(isSelected ? Color.yellow : Color.white)
@@ -343,18 +404,12 @@ struct JapaneseLine: View {
             .padding(.vertical, 2)
             .background(Rectangle().fill(isSelected ? Color.yellow.opacity(0.18) : (hover ? Color.white.opacity(0.15) : .clear)))
             .anchorPreference(key: OverlayAnchorsKey.self, value: .bounds) { OverlayAnchors(token: isFirstSelected ? $0 : nil) }
-            .contentShape(Rectangle())
             .onHover { inside in
-                guard let tok else { return }
-                hovered = inside ? tok.offset : (hovered == tok.offset ? nil : hovered)
+                guard let tok, let tokStart else { return }
+                hovered = inside ? tokStart : (hovered == tokStart ? nil : hovered)
                 if inside, model.lookupOnHover, tok.isWord, !NSEvent.modifierFlags.contains(.shift), dragAnchor == nil {
-                    model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: tok.text.count)
+                    model.select(line: text, lineIndex: 0, start: tokStart, length: tok.text.count)
                 }
-            }
-            .onTapGesture {
-                guard let tok, isWord || NSEvent.modifierFlags.contains(.shift) else { return }
-                model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: tok.text.count,
-                             extend: NSEvent.modifierFlags.contains(.shift))
             }
     }
 }
@@ -441,7 +496,7 @@ struct LookupCard: View {
                 .frame(height: min(max(contentHeight, 40), 300))
                 .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
             }
-            Text("Shift-click words to extend the selection · edit the field to look up any phrase")
+            Text("Drag across words or lines · double-click a word · triple-click the whole line · shift-click or ⇧←/→ to extend")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
         .padding(12)
@@ -556,52 +611,33 @@ struct ExplainPanel: View {
     var body: some View {
         ScrollView {
             if let st = model.explainState {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("Explain", systemImage: "sparkles").font(.headline)
                         Spacer()
                         if st.fromCache { Text("cached").font(.caption2).foregroundStyle(.secondary) }
-                        Button { model.copyText(st.line, label: "Japanese line") } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless)
+                        Button { model.copyText(st.line, label: "Japanese line") } label: { Image(systemName: "doc.on.doc") }
+                            .buttonStyle(.borderless).help("Copy the Japanese line")
+                        if !st.text.isEmpty {
+                            Button { model.copyText(st.text, label: "explanation") } label: { Image(systemName: "doc.plaintext") }
+                                .buttonStyle(.borderless).help("Copy the explanation")
+                        }
                         Button { model.closeExplain() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
                     }
                     Text(st.line).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                    if !st.text.isEmpty { MarkdownExplanation(text: st.text) }
                     if st.loading {
-                        HStack { ProgressView().controlSize(.small); Text("Asking Claude…").foregroundStyle(.secondary) }
-                        Text(AI.backend.label).font(.caption).foregroundStyle(.tertiary)
-                    } else if let err = st.error {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(st.text.isEmpty ? "Asking Claude (\(st.model))…" : "Writing…").foregroundStyle(.secondary)
+                        }
+                    }
+                    if let err = st.error {
                         Text(err).foregroundStyle(.red).textSelection(.enabled)
                         Button("Try Again") { model.explain(line: st.line) }
-                    } else if let e = st.result {
-                        section("Translation") { Text(e.translation).font(.title3) }
-                        section("Literal") { Text(e.literal).foregroundStyle(.secondary) }
-                        if !e.grammar.isEmpty {
-                            section("Grammar") {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(e.grammar, id: \.self) { g in
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(g.form).font(.system(size: 17, weight: .semibold)).foregroundStyle(.orange)
-                                            Text(g.meaning)
-                                            if let n = g.notes, !n.isEmpty { Text(n).font(.callout).foregroundStyle(.secondary) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !e.vocab.isEmpty {
-                            section("Vocabulary") {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(e.vocab, id: \.self) { v in
-                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                            VStack(alignment: .leading, spacing: 0) {
-                                                Text(v.reading).font(.caption).foregroundStyle(.secondary)
-                                                Text(v.word).font(.system(size: 17, weight: .medium))
-                                            }.frame(minWidth: 70, alignment: .leading)
-                                            Text(v.meaning).font(.callout)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    }
+                    if let t = st.timing {
+                        Text("\(st.model) · \(t.summary)").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
                 .textSelection(.enabled)
@@ -610,12 +646,49 @@ struct ExplainPanel: View {
             }
         }
     }
+}
 
-    func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
+/// Renders the small Markdown dialect the Explain prompt asks for, line by line, so a
+/// half-written answer already looks right while it streams.
+struct MarkdownExplanation: View {
+    var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, raw in
+                row(raw.trimmingCharacters(in: .whitespaces))
+            }
         }
+    }
+
+    @ViewBuilder func row(_ line: String) -> some View {
+        if line.isEmpty {
+            EmptyView()
+        } else if line.hasPrefix("#") {
+            Text(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces).uppercased())
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 8)
+        } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("•").foregroundStyle(.secondary)
+                Text(Self.inline(String(line.dropFirst(2)), accent: true))
+            }
+        } else if line.hasPrefix("**Translation:**") {
+            Text(Self.inline(line, accent: false)).font(.title3)
+        } else {
+            Text(Self.inline(line, accent: false))
+        }
+    }
+
+    /// Inline Markdown (**bold**, *italic*, `code`); bold Japanese forms are shown in orange.
+    static func inline(_ s: String, accent: Bool) -> AttributedString {
+        var a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(s)
+        guard accent else { return a }
+        for run in a.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+            a[run.range].foregroundColor = .orange
+            a[run.range].font = .system(size: 16, weight: .semibold)
+        }
+        return a
     }
 }
 
@@ -655,6 +728,14 @@ struct SettingsView: View {
                     Spacer()
                     Button("Check") { check() }
                 }
+                Picker("Explain with", selection: Binding(get: { AI.explainModel }, set: { UserDefaults.standard.set($0, forKey: "explainModel"); model.objectWillChange.send() })) {
+                    Text("Sonnet (fast, recommended)").tag("sonnet")
+                    Text("Haiku (fastest, less precise)").tag("haiku")
+                    Text("Opus (slowest, most detailed)").tag("opus")
+                }
+                Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
+                Text("Starts Explain in the background for the line on screen whenever playback pauses, so G opens instantly. Uses your plan for lines you may not open.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Translate new episodes with AI automatically", isOn: Binding(get: { model.autoTranslate }, set: { model.autoTranslate = $0 }))
                 Text("Session usage: \(model.aiUsageTotal.summary)").font(.caption).foregroundStyle(.secondary)
                 if let s = model.lastTranslationSummary { Text(s).font(.caption).foregroundStyle(.secondary) }

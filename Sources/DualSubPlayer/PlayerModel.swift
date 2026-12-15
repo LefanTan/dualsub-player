@@ -86,7 +86,11 @@ final class PlayerModel: ObservableObject {
     @Published var lastTranslationSummary: String?
     @Published var aiUsageTotal = ClaudeClient.Usage()
     @AppStorage("autoTranslate") var autoTranslate = false { willSet { objectWillChange.send() } }
-    var explainTask: Task<Void, Never>?
+    @AppStorage("prefetchExplain") var prefetchExplain = false { willSet { objectWillChange.send() } }
+    /// Running Explain requests by cache key, and their text so far (shared by Explain and prefetch).
+    var explainJobs: [String: Task<Void, Never>] = [:]
+    var explainPartial: [String: String] = [:]
+    var prefetchKey: String?
     var translateTask: Task<Void, Never>?
     private(set) var lastJaLine: String?
 
@@ -101,7 +105,10 @@ final class PlayerModel: ObservableObject {
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] s in
-            self?.isPlaying = s != .paused
+            guard let self else { return }
+            let wasPlaying = self.isPlaying
+            self.isPlaying = s != .paused
+            if wasPlaying && !self.isPlaying { self.didPause() }
         }.store(in: &cancellables)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime).receive(on: RunLoop.main).sink { [weak self] n in
             guard let self, (n.object as? AVPlayerItem) === self.player.currentItem else { return }
@@ -476,9 +483,10 @@ final class PlayerModel: ObservableObject {
             lookup(phrase: text)
             return
         }
-        // Single click: longest dictionary match starting at the word.
+        // Single click: longest dictionary match starting at the word (within its row).
         let chars = Array(line)
-        let rest = String(chars[start...])
+        let rowEnd = chars[start...].firstIndex(of: "\n") ?? chars.count
+        let rest = String(chars[start..<rowEnd])
         let (len, res) = JMDict.shared.scan(rest)
         if len > 0 { sel.length = len }
         selection = sel
@@ -494,6 +502,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func lookup(phrase: String) {
+        let phrase = phrase.components(separatedBy: .whitespacesAndNewlines).joined()
         lookupQuery = phrase
         let exact = JMDict.shared.lookupExact(phrase)
         if !exact.isEmpty { results = exact; return }
@@ -509,7 +518,22 @@ final class PlayerModel: ObservableObject {
     var selectedText: String {
         guard let s = selection else { return lookupQuery }
         let chars = Array(s.line)
-        return String(chars[s.start..<min(chars.count, s.start + s.length)])
+        return String(chars[max(0, s.start)..<min(chars.count, s.start + s.length)]).replacingOccurrences(of: "\n", with: "")
+    }
+
+    /// ⇧← / ⇧→: grow or shrink the selection one character at its end (or start, for ⇧← on one char).
+    func extendSelection(by delta: Int) {
+        guard var s = selection else { return }
+        let chars = Array(s.line)
+        func step() {
+            if delta > 0 { s.length = min(chars.count - s.start, s.length + 1) }
+            else if s.length > 1 { s.length -= 1 }
+            else if s.start > 0 { s.start -= 1; s.length += 1 }
+        }
+        step()
+        if chars[s.start + s.length - 1] == "\n" || chars[s.start] == "\n" { step() }   // hop over the row break
+        selection = s
+        lookup(phrase: selectedText)
     }
 
     func copyCurrentLine() {

@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.global(qos: .utility).async { ClaudeCodeCLI.shared.warmUp() }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated { KeyHandler.handle(event) }
             return handled ? nil : event
@@ -112,6 +113,8 @@ enum KeyHandler {
         let m = PlayerModel.shared
         switch event.keyCode {
         case 49: m.togglePlay(); return true            // space
+        case 123, 124 where event.modifierFlags.contains(.shift) && m.selection != nil:   // ⇧←/→ extend selection
+            m.extendSelection(by: event.keyCode == 123 ? -1 : 1); return true
         case 123: m.seek(by: -5); return true           // left
         case 124: m.seek(by: 5); return true            // right
         case 53: if m.selection != nil || !m.results.isEmpty { m.closeLookup(); return true }; return false // esc
@@ -232,10 +235,14 @@ enum CommandLineTool {
                         }
                         print("wrote \(out.path) in \(Int(Date().timeIntervalSince(start)))s")
                     } else {
-                        let (json, usage) = try await AI.json(instructions: Prompts.explainInstructions,
-                                                              user: "LINE TO EXPLAIN: \(args[2])", schema: Prompts.explainSchema)
-                        let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .withoutEscapingSlashes])
-                        print(String(decoding: data, as: UTF8.self)); print(usage.summary)
+                        let printed = DataBox()
+                        let (text, usage, timing) = try await AI.streamText(instructions: Prompts.explainInstructions,
+                                                                            user: "LINE TO EXPLAIN: \(args[2])", model: AI.explainModel) { t in
+                            let done = printed.string.count
+                            if t.count > done { FileHandle.standardOutput.write(Data(String(t.dropFirst(done)).utf8)); printed.append(Data(String(t.dropFirst(done)).utf8)) }
+                        }
+                        if printed.string.isEmpty { print(text) }
+                        print("\n\(AI.explainModel) · \(timing.summary) · \(usage.summary)")
                     }
                 } catch { print("error: \(error.localizedDescription)") }
                 sem.signal()

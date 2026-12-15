@@ -1,0 +1,167 @@
+import AppKit
+import SwiftUI
+
+@main
+struct DualSubPlayerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject private var model = PlayerModel.shared
+
+    init() {
+        if CommandLineTool.runIfRequested() { exit(0) }
+    }
+
+    var body: some Scene {
+        Window("DualSub Player", id: "main") {
+            ContentView()
+                .environmentObject(model)
+                .frame(minWidth: 800, minHeight: 500)
+        }
+        .defaultSize(width: 1280, height: 800)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open Folder…") { model.openFolderPanel() }.keyboardShortcut("o")
+            }
+            CommandMenu("Playback") {
+                Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }
+                Button("Back 5 Seconds") { model.seek(by: -5) }
+                Button("Forward 5 Seconds") { model.seek(by: 5) }
+                Divider()
+                Button("Previous Line  (A)") { model.jumpLine(-1) }
+                Button("Next Line  (D)") { model.jumpLine(1) }
+                Button("Replay Line  (S)") { model.replayLine() }
+                Divider()
+                Button("Previous Video") { model.playAdjacent(-1) }.keyboardShortcut(.leftArrow, modifiers: [.command])
+                Button("Next Video") { model.playAdjacent(1) }.keyboardShortcut(.rightArrow, modifiers: [.command])
+            }
+            CommandMenu("Subtitles") {
+                Toggle("Show Japanese  (J)", isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 }))
+                Toggle("Show English  (E)", isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 }))
+                Toggle("Furigana", isOn: $model.showFurigana)
+                Divider()
+                Button("Load Japanese Subtitle…") { model.loadSubtitlePanel(.ja) }
+                Button("Load English Subtitle…") { model.loadSubtitlePanel(.en) }
+                Divider()
+                Button("Japanese −100 ms") { model.adjustOffset(.ja, by: -100) }.keyboardShortcut("[", modifiers: [.command])
+                Button("Japanese +100 ms") { model.adjustOffset(.ja, by: 100) }.keyboardShortcut("]", modifiers: [.command])
+                Button("English −100 ms") { model.adjustOffset(.en, by: -100) }.keyboardShortcut("[", modifiers: [.command, .shift])
+                Button("English +100 ms") { model.adjustOffset(.en, by: 100) }.keyboardShortcut("]", modifiers: [.command, .shift])
+                Divider()
+                Button("Copy Current Line") { model.copyCurrentLine() }.keyboardShortcut("c", modifiers: [.command, .shift])
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var monitor: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let handled = MainActor.assumeIsolated { KeyHandler.handle(event) }
+            return handled ? nil : event
+        }
+        // Test hook: DUALSUB_OPEN=<folder or video> opens it at launch.
+        if let path = ProcessInfo.processInfo.environment["DUALSUB_OPEN"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { PlayerModel.shared.open(url: URL(fileURLWithPath: path)) }
+            }
+        }
+        // Test hook: DUALSUB_SELFTEST=<out.png> plays, seeks into dialogue, clicks the
+        // first Japanese word via the same code path as a click, and snapshots the window.
+        if let out = ProcessInfo.processInfo.environment["DUALSUB_SELFTEST"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                MainActor.assumeIsolated { SelfTest.run(out: out) }
+            }
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let url = urls.first { MainActor.assumeIsolated { PlayerModel.shared.open(url: url) } }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+@MainActor
+enum KeyHandler {
+    static func handle(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option])
+        if !flags.isEmpty { return false }
+        // Let text fields (lookup box, popover fields) receive typing.
+        if let responder = event.window?.firstResponder, responder is NSText || responder is NSTextView { return false }
+        let m = PlayerModel.shared
+        switch event.keyCode {
+        case 49: m.togglePlay(); return true            // space
+        case 123: m.seek(by: -5); return true           // left
+        case 124: m.seek(by: 5); return true            // right
+        case 53: if m.selection != nil || !m.results.isEmpty { m.closeLookup(); return true }; return false // esc
+        default: break
+        }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "a": m.jumpLine(-1)
+        case "d": m.jumpLine(1)
+        case "s": m.replayLine()
+        case "j": m.showJA.toggle(); m.flash(m.showJA ? "Japanese on" : "Japanese off")
+        case "e": m.showEN.toggle(); m.flash(m.showEN ? "English on" : "English off")
+        case "f": m.toggleFullScreen()
+        default: return false
+        }
+        return true
+    }
+}
+
+/// Command-line helpers for testing without the UI:
+///   DualSubPlayer --remux in.mkv out.mp4
+///   DualSubPlayer --lookup 食べられなかった
+///   DualSubPlayer --subs file.ass
+enum CommandLineTool {
+    static func runIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        guard args.count >= 3 else { return false }
+        switch args[1] {
+        case "--remux":
+            let sem = DispatchSemaphore(value: 0)
+            let start = Date()
+            Task.detached {
+                do {
+                    try await Remuxer.remuxNative(src: URL(fileURLWithPath: args[2]), dst: URL(fileURLWithPath: args[3])) { _ in }
+                    print("ok in \(String(format: "%.2f", Date().timeIntervalSince(start)))s")
+                } catch { print("error: \(error)") }
+                sem.signal()
+            }
+            sem.wait()
+            return true
+        case "--lookup":
+            for word in args.dropFirst(2) {
+                let (len, res) = JMDict.shared.scan(word)
+                print("\(word): matched \(len) chars")
+                for r in res.prefix(4) {
+                    print("  \(r.headword) [\(r.reading ?? "")] \(r.reasons) — \(r.entry.senses.first?.g.prefix(3).joined(separator: "; ") ?? "")")
+                }
+            }
+            return true
+        case "--tokens":
+            for line in args.dropFirst(2) { print(JMDict.tokenize(line).map(\.text).joined(separator: " | ")) }
+            return true
+        case "--subs":
+            let url = URL(fileURLWithPath: args[2])
+            if let t = try? SubtitleParser.load(url: url, lang: nil) {
+                print("\(t.cues.count) cues, guessed \(SubtitleParser.guessLanguage(t))")
+                for c in t.cues.prefix(Int(args.count > 3 ? args[3] : "12") ?? 12) { print(String(format: "%8.2f %8.2f ", c.start, c.end) + c.text.replacingOccurrences(of: "\n", with: " / ")) }
+            }
+            return true
+        case "--embedded":
+            let url = URL(fileURLWithPath: args[2])
+            for e in EmbeddedSubtitle.list(url) {
+                let t = try? e.load(from: url)
+                print(e.label, e.codec, t?.cues.count ?? -1)
+                for c in (t?.cues ?? []).prefix(5) { print("   ", c.start, c.text) }
+            }
+            return true
+        default:
+            return false
+        }
+    }
+}

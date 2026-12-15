@@ -9,6 +9,7 @@ DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 
 [ -f Resources/jmdict.sqlite ] || python3 scripts/build-dict.py
+[ -f Resources/AppIcon.icns ] || swift scripts/make-icon.swift
 
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/DualSubPlayer"

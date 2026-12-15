@@ -25,6 +25,25 @@ click-to-look-up words from a bundled JMdict dictionary.
   lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
   look up on hover, furigana for the whole line.
 
+## AI translation and grammar
+
+- **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
+  translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
+  and key vocabulary. Answers are cached in `~/Library/Application Support/DualSubPlayer/explain`.
+- **Translate with AI** (toolbar or Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
+  with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
+  video. That file becomes the default English track; the original English stays selectable. It follows the
+  Japanese timing offset.
+- **Backend** (DualSub Player ▸ Settings): by default the app runs the Claude Code CLI (`claude -p`, no tools,
+  from a temp folder) so requests use your Claude subscription. Install Claude Code and run `claude` once to sign
+  in. Alternatively choose the Anthropic API (billed per token): API key stored in the Keychain, else
+  `ANTHROPIC_API_KEY`, else `ant auth login`.
+
+## Copying
+
+⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase
+(it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
+
 ## Keyboard
 
 | Key | Action |
@@ -35,8 +54,10 @@ click-to-look-up words from a bundled JMdict dictionary.
 | S | replay current line |
 | J / E | toggle Japanese / English |
 | F | fullscreen |
+| G | explain the current line (AI) |
+| ⌘C | copy selection / current Japanese line |
+| [ / ] | Japanese timing −/+100 ms (Shift for English) |
 | Esc | close lookup |
-| ⌘[ ⌘] / ⇧⌘[ ⇧⌘] | Japanese / English timing −/+100 ms |
 
 ## Building
 

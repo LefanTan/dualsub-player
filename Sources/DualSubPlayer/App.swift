@@ -17,6 +17,10 @@ struct DualSubPlayerApp: App {
                 .frame(minWidth: 800, minHeight: 500)
         }
         .defaultSize(width: 1280, height: 800)
+
+        Settings {
+            SettingsView().environmentObject(model)
+        }
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open Folder…") { model.openFolderPanel() }.keyboardShortcut("o")
@@ -46,6 +50,11 @@ struct DualSubPlayerApp: App {
                 Button("English Earlier −100 ms  ( ⇧[ )") { model.adjustOffset(.en, by: -100) }
                 Button("English Later +100 ms  ( ⇧] )") { model.adjustOffset(.en, by: 100) }
                 Button("Re-detect Japanese Timing") { model.redetectOffset() }
+                Divider()
+                Button("Explain Current Line  (G)") { model.explainCurrentLine() }
+                Button(model.translation == nil ? "Translate Episode with AI" : "Cancel AI Translation") {
+                    model.translation == nil ? model.translateEpisode() : model.cancelTranslation()
+                }
                 Divider()
                 Button("Copy Current Line") { model.copyCurrentLine() }.keyboardShortcut("c", modifiers: [.command, .shift])
             }
@@ -89,9 +98,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum KeyHandler {
     static func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option])
+        let inText: Bool = {
+            guard let r = event.window?.firstResponder as? NSTextView else { return false }
+            return r.isEditable || r.selectedRange().length > 0
+        }()
+        // ⌘C copies the subtitle selection / current line unless a text field or selected text has focus.
+        if flags == [.command], event.charactersIgnoringModifiers == "c", !inText {
+            return PlayerModel.shared.copyForCommandC()
+        }
         if !flags.isEmpty { return false }
         // Let text fields (lookup box, popover fields) receive typing.
-        if let responder = event.window?.firstResponder, responder is NSText || responder is NSTextView { return false }
+        if let tv = event.window?.firstResponder as? NSTextView, tv.isEditable { return false }
         let m = PlayerModel.shared
         switch event.keyCode {
         case 49: m.togglePlay(); return true            // space
@@ -112,6 +129,7 @@ enum KeyHandler {
         case "j": m.showJA.toggle(); m.flash(m.showJA ? "Japanese on" : "Japanese off")
         case "e": m.showEN.toggle(); m.flash(m.showEN ? "English on" : "English off")
         case "f": m.toggleFullScreen()
+        case "g": m.explainState == nil ? m.explainCurrentLine() : m.closeExplain()
         case "[": m.adjustOffset(.ja, by: -100)
         case "]": m.adjustOffset(.ja, by: 100)
         case "{": m.adjustOffset(.en, by: -100)
@@ -195,6 +213,31 @@ enum CommandLineTool {
                     if let ja, let en, let e = Aligner.alignToTrack(ja.cues, reference: en.cues) { line += "JA→EN \(e)" }
                     print(line)
                 }
+                sem.signal()
+            }
+            sem.wait()
+            return true
+        case "--translate", "--explain":
+            // --translate video.mkv  |  --explain "日本語の行"  (uses the configured AI backend)
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    if args[1] == "--translate" {
+                        let url = URL(fileURLWithPath: args[2])
+                        let jaURL = url.deletingPathExtension().appendingPathExtension("ja.srt")
+                        let ja = try SubtitleParser.load(url: jaURL, lang: .ja)
+                        let start = Date()
+                        let out = try await EpisodeTranslation.run(video: url, ja: ja.cues) { done, u in
+                            print("progress \(done)/\(ja.cues.count) \(u.summary)")
+                        }
+                        print("wrote \(out.path) in \(Int(Date().timeIntervalSince(start)))s")
+                    } else {
+                        let (json, usage) = try await AI.json(instructions: Prompts.explainInstructions,
+                                                              user: "LINE TO EXPLAIN: \(args[2])", schema: Prompts.explainSchema)
+                        let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .withoutEscapingSlashes])
+                        print(String(decoding: data, as: UTF8.self)); print(usage.summary)
+                    }
+                } catch { print("error: \(error.localizedDescription)") }
                 sem.signal()
             }
             sem.wait()

@@ -17,6 +17,14 @@ struct ContentView: View {
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button { model.copyCurrentLine() } label: { Label("Copy Line", systemImage: "doc.on.doc") }
                             .help("Copy the current subtitle line(s)")
+                        Button { model.explainCurrentLine() } label: { Label("Explain", systemImage: "sparkles") }
+                            .help("Explain the current Japanese line's grammar with AI (G)")
+                        Button { model.translation == nil ? model.translateEpisode() : model.cancelTranslation() } label: {
+                            Label(model.translation == nil ? "Translate with AI" : "Cancel Translation",
+                                  systemImage: model.translation == nil ? "character.bubble" : "stop.circle")
+                        }
+                        .help("Translate this episode's Japanese subtitles into English with AI")
+                        .disabled(model.translation == nil && !model.canTranslate)
                         Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Text("JA") }
                             .help("Japanese subtitles (J)")
                         Toggle(isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 })) { Text("EN") }
@@ -26,6 +34,10 @@ struct ContentView: View {
                     }
                 }
                 .navigationTitle(model.current?.name ?? "DualSub Player")
+                .inspector(isPresented: Binding(get: { model.explainState != nil }, set: { if !$0 { model.closeExplain() } })) {
+                    ExplainPanel().environmentObject(model)
+                        .inspectorColumnWidth(min: 300, ideal: 380, max: 560)
+                }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             for p in providers {
@@ -120,6 +132,18 @@ struct PlayerArea: View {
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 16)
                     .onTapGesture { model.errorMessage = nil }
             }
+            if let tr = model.translation {
+                HStack(spacing: 10) {
+                    if tr.error == nil { ProgressView(value: Double(tr.done), total: Double(max(1, tr.total))).frame(width: 140) }
+                    Text(tr.error.map { "AI translation failed: \($0)" } ??
+                         "AI translating \(tr.done)/\(tr.total) lines · \(tr.usage.summary)")
+                        .font(.callout).foregroundStyle(.white).lineLimit(3)
+                    Button(tr.error == nil ? "Cancel" : "Dismiss") { model.cancelTranslation() }
+                }
+                .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(tr.error == nil ? .black.opacity(0.75) : .red.opacity(0.8)))
+                .frame(maxWidth: 640)
+                .frame(maxHeight: .infinity, alignment: .top).padding(.top, 12)
+            }
             if let t = model.toast {
                 Text(t).padding(10).background(Capsule().fill(.black.opacity(0.75))).foregroundStyle(.white)
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 20)
@@ -191,6 +215,13 @@ struct SubtitleOverlay: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.45)))
                         .textSelection(.enabled)
+                        .contextMenu {
+                            Button("Copy English") { model.copyText(en, label: "English line") }
+                            if let ja = model.jaLine {
+                                Button("Copy Japanese") { model.copyText(ja, label: "Japanese line") }
+                                Button("Copy Both") { model.copyText(ja + "\n" + en, label: "both lines") }
+                            }
+                        }
                 }
             }
             .padding(.bottom, 64)
@@ -222,11 +253,20 @@ struct SubtitleOverlay: View {
     }
 }
 
+struct CharFramesKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
+/// The Japanese subtitle line, drawn one character at a time so it can be clicked by word
+/// (dictionary lookup), shift-clicked to extend, or drag-selected character by character.
 struct JapaneseLine: View {
     @EnvironmentObject var model: PlayerModel
     var text: String
     var fontSize: CGFloat
-    @State private var hovered: Int?
+    @State private var hovered: Int?          // token offset under the mouse
+    @State private var frames: [Int: [Int: CGRect]] = [:]   // row → char index → frame
+    @State private var dragAnchor: (row: Int, char: Int)?
 
     var body: some View {
         let rows = text.components(separatedBy: "\n")
@@ -236,44 +276,84 @@ struct JapaneseLine: View {
                     if model.showFurigana, let r = JMDict.reading(of: row), r != row {
                         Text(r).font(.system(size: fontSize * 0.45)).foregroundStyle(.white.opacity(0.75))
                     }
-                    FlowLayout(spacing: 0) {
-                        ForEach(JMDict.tokenize(row)) { tok in
-                            tokenView(tok, row: row, rowIndex: idx)
-                        }
-                    }
+                    rowView(row, rowIndex: idx)
                 }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
+        .contextMenu {
+            if model.selection != nil { Button("Copy Selection  “\(model.selectedText)”") { model.copyText(model.selectedText, label: "selection") } }
+            Button("Copy Japanese") { model.copyText(text, label: "Japanese line") }
+            if let en = model.enLine { Button("Copy English") { model.copyText(en, label: "English line") } }
+            Button("Copy Both") { model.copyText([text, model.enLine].compactMap { $0 }.joined(separator: "\n"), label: "both lines") }
+            Divider()
+            Button("Explain Grammar (G)") { model.explain(line: text) }
+            Button("Search jisho.org") { model.openJisho(model.selection != nil ? model.selectedText : text) }
+        }
+    }
+
+    func rowView(_ row: String, rowIndex: Int) -> some View {
+        let chars = Array(row)
+        let tokens = JMDict.tokenize(row)
+        var tokenAt = [Int](repeating: 0, count: chars.count)
+        for (ti, t) in tokens.enumerated() { for k in t.offset ..< min(chars.count, t.offset + t.text.count) { tokenAt[k] = ti } }
+        let space = "jaRow\(rowIndex)"
+        return FlowLayout(spacing: 0) {
+            ForEach(Array(chars.enumerated()), id: \.offset) { ci, ch in
+                charView(ch, ci: ci, token: tokens.isEmpty ? nil : tokens[tokenAt[ci]], row: row, rowIndex: rowIndex)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: CharFramesKey.self, value: [ci: g.frame(in: .named(space))])
+                    })
+            }
+        }
+        .coordinateSpace(name: space)
+        .onPreferenceChange(CharFramesKey.self) { frames[rowIndex] = $0 }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .named(space))
+                .onChanged { v in
+                    guard let f = frames[rowIndex], let start = nearest(v.startLocation, f), let end = nearest(v.location, f) else { return }
+                    dragAnchor = (rowIndex, start)
+                    let lo = min(start, end), hi = max(start, end)
+                    model.selectRange(line: row, lineIndex: rowIndex, start: lo, length: hi - lo + 1)
+                }
+                .onEnded { _ in
+                    if dragAnchor != nil { model.lookup(phrase: model.selectedText) }
+                    dragAnchor = nil
+                }
+        )
+    }
+
+    func nearest(_ p: CGPoint, _ f: [Int: CGRect]) -> Int? {
+        if let hit = f.first(where: { $0.value.insetBy(dx: 0, dy: -6).contains(p) }) { return hit.key }
+        return f.min { hypot($0.value.midX - p.x, $0.value.midY - p.y) < hypot($1.value.midX - p.x, $1.value.midY - p.y) }?.key
     }
 
     @ViewBuilder
-    func tokenView(_ tok: JMDict.Token, row: String, rowIndex: Int) -> some View {
+    func charView(_ ch: Character, ci: Int, token tok: JMDict.Token?, row: String, rowIndex: Int) -> some View {
         let sel = model.selection
-        let len = tok.text.count
-        let isSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && tok.offset < $0.start + $0.length && tok.offset + len > $0.start } ?? false
-        let isFirstSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && tok.offset <= $0.start && $0.start < tok.offset + len } ?? false
-        Text(tok.text)
+        let isSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && ci >= $0.start && ci < $0.start + $0.length } ?? false
+        let isFirstSelected = sel.map { $0.line == row && $0.lineIndex == rowIndex && ci == $0.start } ?? false
+        let isWord = tok?.isWord ?? false
+        let hover = tok.map { hovered == $0.offset && $0.isWord } ?? false
+        Text(String(ch))
             .font(.system(size: fontSize, weight: .semibold))
             .foregroundStyle(isSelected ? Color.yellow : Color.white)
             .shadow(color: .black, radius: 2)
             .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(isSelected ? Color.yellow.opacity(0.18) : (hovered == tok.offset && tok.isWord ? Color.white.opacity(0.15) : .clear))
-            )
+            .background(Rectangle().fill(isSelected ? Color.yellow.opacity(0.18) : (hover ? Color.white.opacity(0.15) : .clear)))
             .anchorPreference(key: OverlayAnchorsKey.self, value: .bounds) { OverlayAnchors(token: isFirstSelected ? $0 : nil) }
             .contentShape(Rectangle())
             .onHover { inside in
+                guard let tok else { return }
                 hovered = inside ? tok.offset : (hovered == tok.offset ? nil : hovered)
-                if inside, model.lookupOnHover, tok.isWord, !NSEvent.modifierFlags.contains(.shift) {
-                    model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: len)
+                if inside, model.lookupOnHover, tok.isWord, !NSEvent.modifierFlags.contains(.shift), dragAnchor == nil {
+                    model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: tok.text.count)
                 }
             }
             .onTapGesture {
-                guard tok.isWord || NSEvent.modifierFlags.contains(.shift) else { return }
-                model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: len,
+                guard let tok, isWord || NSEvent.modifierFlags.contains(.shift) else { return }
+                model.select(line: row, lineIndex: rowIndex, start: tok.offset, length: tok.text.count,
                              extend: NSEvent.modifierFlags.contains(.shift))
             }
     }
@@ -337,6 +417,8 @@ struct LookupCard: View {
                 TextField("Look up…", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { model.lookup(phrase: query) }
+                Button { model.explain(line: model.selection?.line ?? model.jaLine ?? query) } label: { Label("Explain", systemImage: "sparkles") }
+                    .help("Explain this line's grammar with AI (G)")
                 Button { model.openJisho(query.isEmpty ? model.selectedText : query) } label: { Image(systemName: "safari") }
                     .help("Search jisho.org")
                 Button { model.copyCurrentLine() } label: { Image(systemName: "doc.on.doc") }
@@ -462,5 +544,133 @@ struct SettingsPopover: View {
         }
         .formStyle(.grouped)
         .frame(width: 460, height: 620)
+    }
+}
+
+
+// MARK: - Grammar explanation panel
+
+struct ExplainPanel: View {
+    @EnvironmentObject var model: PlayerModel
+
+    var body: some View {
+        ScrollView {
+            if let st = model.explainState {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Label("Explain", systemImage: "sparkles").font(.headline)
+                        Spacer()
+                        if st.fromCache { Text("cached").font(.caption2).foregroundStyle(.secondary) }
+                        Button { model.copyText(st.line, label: "Japanese line") } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless)
+                        Button { model.closeExplain() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                    }
+                    Text(st.line).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                    if st.loading {
+                        HStack { ProgressView().controlSize(.small); Text("Asking Claude…").foregroundStyle(.secondary) }
+                        Text(AI.backend.label).font(.caption).foregroundStyle(.tertiary)
+                    } else if let err = st.error {
+                        Text(err).foregroundStyle(.red).textSelection(.enabled)
+                        Button("Try Again") { model.explain(line: st.line) }
+                    } else if let e = st.result {
+                        section("Translation") { Text(e.translation).font(.title3) }
+                        section("Literal") { Text(e.literal).foregroundStyle(.secondary) }
+                        if !e.grammar.isEmpty {
+                            section("Grammar") {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(e.grammar, id: \.self) { g in
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(g.form).font(.system(size: 17, weight: .semibold)).foregroundStyle(.orange)
+                                            Text(g.meaning)
+                                            if let n = g.notes, !n.isEmpty { Text(n).font(.callout).foregroundStyle(.secondary) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !e.vocab.isEmpty {
+                            section("Vocabulary") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(e.vocab, id: \.self) { v in
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 0) {
+                                                Text(v.reading).font(.caption).foregroundStyle(.secondary)
+                                                Text(v.word).font(.system(size: 17, weight: .medium))
+                                            }.frame(minWidth: 70, alignment: .leading)
+                                            Text(v.meaning).font(.callout)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .textSelection(.enabled)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+}
+
+// MARK: - Settings window
+
+struct SettingsView: View {
+    @EnvironmentObject var model: PlayerModel
+    @AppStorage("aiBackend") private var backend = AIBackend.claudeCode.rawValue
+    @AppStorage("claudePath") private var claudePath = ""
+    @State private var apiKey = ""
+    @State private var status = ""
+    @State private var hasKey = ClaudeClient.storedAPIKey() != nil
+
+    var body: some View {
+        Form {
+            Section("AI translation and grammar") {
+                Picker("Use", selection: $backend) {
+                    ForEach(AIBackend.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.radioGroup)
+                if backend == AIBackend.claudeCode.rawValue {
+                    Text("Runs the Claude Code command-line tool on this Mac with your Claude subscription; requests count toward your plan's usage limits. Install Claude Code and run `claude` once in Terminal to sign in.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextField("claude path (optional)", text: $claudePath, prompt: Text("found automatically"))
+                } else {
+                    Text("Uses the Anthropic API, billed per token to your Console account. Credentials: the key below, else ANTHROPIC_API_KEY, else your `ant auth login`.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        SecureField(hasKey ? "API key saved in Keychain" : "sk-ant-…", text: $apiKey)
+                        Button("Save") { ClaudeClient.storeAPIKey(apiKey); apiKey = ""; hasKey = ClaudeClient.storedAPIKey() != nil; check() }
+                            .disabled(apiKey.isEmpty)
+                        Button("Remove") { ClaudeClient.storeAPIKey(nil); hasKey = false; check() }.disabled(!hasKey)
+                    }
+                }
+                HStack {
+                    Text(status.isEmpty ? "…" : status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Spacer()
+                    Button("Check") { check() }
+                }
+                Toggle("Translate new episodes with AI automatically", isOn: Binding(get: { model.autoTranslate }, set: { model.autoTranslate = $0 }))
+                Text("Session usage: \(model.aiUsageTotal.summary)").font(.caption).foregroundStyle(.secondary)
+                if let s = model.lastTranslationSummary { Text(s).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .onAppear(perform: check)
+        .onChange(of: backend) { _, _ in check() }
+    }
+
+    func check() {
+        status = "Checking…"
+        DispatchQueue.global().async {
+            let s = AI.statusDescription()
+            DispatchQueue.main.async { status = s }
+        }
     }
 }

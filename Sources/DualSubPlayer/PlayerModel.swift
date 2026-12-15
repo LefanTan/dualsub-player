@@ -80,6 +80,16 @@ final class PlayerModel: ObservableObject {
     @AppStorage("lookupOnHover") var lookupOnHover = false { willSet { objectWillChange.send() } }
     @AppStorage("autoplayNext") var autoplayNext = true { willSet { objectWillChange.send() } }
 
+    // AI
+    @Published var explainState: ExplainState?
+    @Published var translation: TranslationProgress?
+    @Published var lastTranslationSummary: String?
+    @Published var aiUsageTotal = ClaudeClient.Usage()
+    @AppStorage("autoTranslate") var autoTranslate = false { willSet { objectWillChange.send() } }
+    var explainTask: Task<Void, Never>?
+    var translateTask: Task<Void, Never>?
+    private(set) var lastJaLine: String?
+
     private var timeObserver: Any?
     private var cancellables: Set<AnyCancellable> = []
     private var pausedByHover = false
@@ -160,6 +170,7 @@ final class PlayerModel: ObservableObject {
         UserDefaults.standard.set(item.url.path, forKey: "lastVideo")
         errorMessage = nil
         closeLookup()
+        closeExplain()
         player.replaceCurrentItem(with: nil)
         tracks = [:]; sources = [.ja: .none, .en: .none]; embedded = []
         jaLine = nil; enLine = nil; time = 0; duration = 0
@@ -171,7 +182,9 @@ final class PlayerModel: ObservableObject {
         for lang in SubLang.allCases {
             let candidates = item.sidecars.filter { $0.lang == lang }
             // Prefer .ass for English (styled, filterable), .srt otherwise
-            let pick = candidates.first { $0.url.pathExtension.lowercased() == (lang == .en ? "ass" : "srt") } ?? candidates.first
+            // English: prefer an AI translation (<name>.en.ai.srt), then styled .ass; Japanese: .srt.
+            let pick = (lang == .en ? candidates.first { $0.url.lastPathComponent.lowercased().hasSuffix(".ai.srt") } : nil)
+                ?? candidates.first { $0.url.pathExtension.lowercased() == (lang == .en ? "ass" : "srt") } ?? candidates.first
             if let pick { setSource(.file(pick.url), for: lang) }
         }
         // Embedded tracks, as a fallback.
@@ -212,6 +225,11 @@ final class PlayerModel: ObservableObject {
                 // Warm the cache for the next episode in the background.
                 self.prepareNext(after: item)
                 if self.autoAlign, self.savedOffsets(for: url) == nil { self.autoAlignJapanese(playable: playable, token: token) }
+                if self.autoTranslate, item.hasJA, !FileManager.default.fileExists(atPath: EpisodeTranslation.outputURL(for: url).path) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        if self.loadToken == token, self.translation == nil { self.translateEpisode() }
+                    }
+                }
             } catch {
                 guard self.loadToken == token else { return }
                 self.status = nil
@@ -286,9 +304,17 @@ final class PlayerModel: ObservableObject {
         if Date().timeIntervalSince(lastSave) > 5 { savePosition(force: false) }
     }
 
+    /// An AI translation uses the Japanese cue timings, so it follows the Japanese offset too.
+    var enEffectiveOffset: Double {
+        var ms = enOffsetMs
+        if case .file(let u) = sources[.en] ?? .none, u.lastPathComponent.lowercased().hasSuffix(".ai.srt") { ms += jaOffsetMs }
+        return Double(ms) / 1000
+    }
+
     func refreshLines() {
         let ja = tracks[.ja]?.text(at: time - Double(jaOffsetMs) / 1000)
-        let en = tracks[.en]?.text(at: time - Double(enOffsetMs) / 1000)
+        let en = tracks[.en]?.text(at: time - enEffectiveOffset)
+        if let ja { lastJaLine = ja }
         if ja != jaLine { jaLine = ja }
         if en != enLine { enLine = en }
     }
@@ -296,7 +322,7 @@ final class PlayerModel: ObservableObject {
     /// The track used for A/D/S navigation: Japanese when visible, else English.
     private var navTrack: (SubtitleTrack, Double)? {
         if showJA, let t = tracks[.ja], !t.cues.isEmpty { return (t, Double(jaOffsetMs) / 1000) }
-        if let t = tracks[.en], !t.cues.isEmpty { return (t, Double(enOffsetMs) / 1000) }
+        if let t = tracks[.en], !t.cues.isEmpty { return (t, enEffectiveOffset) }
         if let t = tracks[.ja], !t.cues.isEmpty { return (t, Double(jaOffsetMs) / 1000) }
         return nil
     }
@@ -458,6 +484,13 @@ final class PlayerModel: ObservableObject {
         selection = sel
         lookupQuery = String(chars[start..<min(chars.count, start + sel.length)])
         results = res
+    }
+
+    /// Drag selection: highlight characters without looking up yet.
+    func selectRange(line: String, lineIndex: Int, start: Int, length: Int) {
+        if isPlaying { player.pause() }
+        pausedByHover = false
+        selection = Selection(line: line, lineIndex: lineIndex, start: start, length: length)
     }
 
     func lookup(phrase: String) {

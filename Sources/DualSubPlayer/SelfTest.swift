@@ -37,6 +37,7 @@ enum SelfTest {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     MainActor.assumeIsolated {
                         log("after click: playing=\(m.isPlaying)")
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_AI"] == "1" { aiTests(out); return }
                         snapshot(out)
                         keyTests()
                     }
@@ -70,6 +71,30 @@ enum SelfTest {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             MainActor.assumeIsolated {
                 log("J toggled showJA→\(ja), E toggled showEN→\(en); space: playing \(wasPlaying)→\(m.isPlaying)")
+                log("done")
+            }
+        }
+    }
+
+    static func aiTests(_ out: String) {
+        let m = PlayerModel.shared
+        let cmdC = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil,
+                                    characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8)!
+        _ = KeyHandler.handle(cmdC)
+        log("⌘C with selection → pasteboard: \(NSPasteboard.general.string(forType: .string) ?? "nil")")
+        m.closeLookup()
+        _ = KeyHandler.handle(cmdC)
+        log("⌘C without selection → pasteboard: \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " / ") ?? "nil")")
+        if let ja = m.jaLine { m.selectRange(line: ja.components(separatedBy: "\n").last!, lineIndex: ja.components(separatedBy: "\n").count - 1, start: 1, length: 4) }
+        _ = KeyHandler.handle(cmdC)
+        log("⌘C after drag-style range select → pasteboard: \(NSPasteboard.general.string(forType: .string) ?? "nil")")
+        m.closeLookup()
+        _ = KeyHandler.handle(key("g", 5))
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["DUALSUB_AI_WAIT"] ?? "4") ?? 4)) {
+            MainActor.assumeIsolated {
+                let st = m.explainState
+                log("G → explain line=\(st?.line.replacingOccurrences(of: "\n", with: " / ") ?? "nil") loading=\(st?.loading ?? false) error=\(st?.error ?? "-") translation=\(st?.result?.translation ?? "-") grammar=\(st?.result?.grammar.count ?? 0) playing=\(m.isPlaying)")
+                snapshot(out)
                 log("done")
             }
         }

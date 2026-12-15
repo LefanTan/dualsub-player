@@ -41,10 +41,11 @@ struct DualSubPlayerApp: App {
                 Button("Load Japanese Subtitle…") { model.loadSubtitlePanel(.ja) }
                 Button("Load English Subtitle…") { model.loadSubtitlePanel(.en) }
                 Divider()
-                Button("Japanese −100 ms") { model.adjustOffset(.ja, by: -100) }.keyboardShortcut("[", modifiers: [.command])
-                Button("Japanese +100 ms") { model.adjustOffset(.ja, by: 100) }.keyboardShortcut("]", modifiers: [.command])
-                Button("English −100 ms") { model.adjustOffset(.en, by: -100) }.keyboardShortcut("[", modifiers: [.command, .shift])
-                Button("English +100 ms") { model.adjustOffset(.en, by: 100) }.keyboardShortcut("]", modifiers: [.command, .shift])
+                Button("Japanese Earlier −100 ms  ( [ )") { model.adjustOffset(.ja, by: -100) }
+                Button("Japanese Later +100 ms  ( ] )") { model.adjustOffset(.ja, by: 100) }
+                Button("English Earlier −100 ms  ( ⇧[ )") { model.adjustOffset(.en, by: -100) }
+                Button("English Later +100 ms  ( ⇧] )") { model.adjustOffset(.en, by: 100) }
+                Button("Re-detect Japanese Timing") { model.redetectOffset() }
                 Divider()
                 Button("Copy Current Line") { model.copyCurrentLine() }.keyboardShortcut("c", modifiers: [.command, .shift])
             }
@@ -99,6 +100,11 @@ enum KeyHandler {
         case 53: if m.selection != nil || !m.results.isEmpty { m.closeLookup(); return true }; return false // esc
         default: break
         }
+        let chars = event.characters ?? ""
+        if ["{", "}"].contains(chars) || (event.modifierFlags.contains(.shift) && ["[", "]"].contains(event.charactersIgnoringModifiers ?? "")) {
+            let c = chars == "{" || event.charactersIgnoringModifiers == "[" ? "{" : "}"
+            m.adjustOffset(.en, by: c == "{" ? -100 : 100); return true
+        }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "a": m.jumpLine(-1)
         case "d": m.jumpLine(1)
@@ -106,6 +112,10 @@ enum KeyHandler {
         case "j": m.showJA.toggle(); m.flash(m.showJA ? "Japanese on" : "Japanese off")
         case "e": m.showEN.toggle(); m.flash(m.showEN ? "English on" : "English off")
         case "f": m.toggleFullScreen()
+        case "[": m.adjustOffset(.ja, by: -100)
+        case "]": m.adjustOffset(.ja, by: 100)
+        case "{": m.adjustOffset(.en, by: -100)
+        case "}": m.adjustOffset(.en, by: 100)
         default: return false
         }
         return true
@@ -151,6 +161,43 @@ enum CommandLineTool {
                 print("\(t.cues.count) cues, guessed \(SubtitleParser.guessLanguage(t))")
                 for c in t.cues.prefix(Int(args.count > 3 ? args[3] : "12") ?? 12) { print(String(format: "%8.2f %8.2f ", c.start, c.end) + c.text.replacingOccurrences(of: "\n", with: " / ")) }
             }
+            return true
+        case "--align":
+            // --align video.mkv [video2.mkv …]: measure JA/EN offsets against audio and each other.
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                for path in args.dropFirst(2) {
+                    let url = URL(fileURLWithPath: path)
+                    let listing = (try? FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+                    let side = SubtitleParser.sidecars(for: url, in: listing)
+                    func track(_ l: SubLang) -> SubtitleTrack? {
+                        let c = side.filter { $0.lang == l }
+                        let pick = c.first { $0.url.pathExtension == (l == .en ? "ass" : "srt") } ?? c.first
+                        return pick.flatMap { try? SubtitleParser.load(url: $0.url, lang: l) }
+                    }
+                    let ja = track(.ja), en = track(.en)
+                    var line = url.lastPathComponent.prefix(36) + ": "
+                    do {
+                        // Use the cached MP4 if there is one; otherwise remux to a temp file and delete it.
+                        var playable = Remuxer.cacheURL(for: url)
+                        var temp: URL?
+                        if !FileManager.default.fileExists(atPath: playable.path) {
+                            temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+                            try await Remuxer.remuxNative(src: url, dst: temp!) { _ in }
+                            playable = temp!
+                        }
+                        defer { if let temp { try? FileManager.default.removeItem(at: temp) } }
+                        let env = try await Aligner.envelope(of: playable)
+                        if let ja, let e = Aligner.alignToAudio(ja.cues, envelope: env) { line += "JA→audio \(e)  " }
+                        if let en, let e = Aligner.alignToAudio(en.cues, envelope: env) { line += "EN→audio \(e)  " }
+                        if let ja { line += "\n    DECISION: \(Aligner.decideJapaneseOffset(ja: ja.cues, en: en?.cues, envelope: env).note)\n    " }
+                    } catch { line += "audio error \(error)  " }
+                    if let ja, let en, let e = Aligner.alignToTrack(ja.cues, reference: en.cues) { line += "JA→EN \(e)" }
+                    print(line)
+                }
+                sem.signal()
+            }
+            sem.wait()
             return true
         case "--embedded":
             let url = URL(fileURLWithPath: args[2])

@@ -434,6 +434,17 @@ struct SettingsPopover: View {
                         Button("+100 ms") { model.adjustOffset(lang, by: 100) }
                         Button("Reset") { model.adjustOffset(lang, by: -(lang == .ja ? model.jaOffsetMs : model.enOffsetMs)) }
                     }
+                    if lang == .ja {
+                        HStack {
+                            Text(model.isAligning ? "Detecting timing…" : (model.offsetNote ?? "Shortcuts: [ earlier, ] later (saved for this video)"))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Re-detect") { model.redetectOffset() }.disabled(model.isAligning)
+                        }
+                        Toggle("Auto-align Japanese timing for new videos", isOn: Binding(get: { model.autoAlign }, set: { model.autoAlign = $0 }))
+                    } else {
+                        Text("Shortcuts: ⇧[ earlier, ⇧] later (saved for this video)").font(.caption).foregroundStyle(.secondary)
+                    }
                     HStack {
                         Text("Size")
                         Slider(value: Binding(get: { lang == .ja ? model.jaFontSize : model.enFontSize },

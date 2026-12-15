@@ -68,8 +68,12 @@ final class PlayerModel: ObservableObject {
     // Settings (persisted)
     @AppStorage("showJA") var showJA = true { willSet { objectWillChange.send() } }
     @AppStorage("showEN") var showEN = true { willSet { objectWillChange.send() } }
-    @AppStorage("jaOffsetMs") var jaOffsetMs = 0 { willSet { objectWillChange.send() } }
-    @AppStorage("enOffsetMs") var enOffsetMs = 0 { willSet { objectWillChange.send() } }
+    // Timing offsets are per video (saved in UserDefaults "offsets").
+    @Published var jaOffsetMs = 0
+    @Published var enOffsetMs = 0
+    @Published var offsetNote: String?          // e.g. "Auto-aligned −1.20 s"
+    @Published var isAligning = false
+    @AppStorage("autoAlign") var autoAlign = true { willSet { objectWillChange.send() } }
     @AppStorage("jaFontSize") var jaFontSize = 30.0 { willSet { objectWillChange.send() } }
     @AppStorage("enFontSize") var enFontSize = 20.0 { willSet { objectWillChange.send() } }
     @AppStorage("pauseOnHover") var pauseOnHover = true { willSet { objectWillChange.send() } }
@@ -159,6 +163,7 @@ final class PlayerModel: ObservableObject {
         player.replaceCurrentItem(with: nil)
         tracks = [:]; sources = [.ja: .none, .en: .none]; embedded = []
         jaLine = nil; enLine = nil; time = 0; duration = 0
+        loadOffsets(for: item.url)
         let token = UUID()
         loadToken = token
 
@@ -206,6 +211,7 @@ final class PlayerModel: ObservableObject {
                 if autoplay { self.player.play() }
                 // Warm the cache for the next episode in the background.
                 self.prepareNext(after: item)
+                if self.autoAlign, self.savedOffsets(for: url) == nil { self.autoAlignJapanese(playable: playable, token: token) }
             } catch {
                 guard self.loadToken == token else { return }
                 self.status = nil
@@ -338,8 +344,74 @@ final class PlayerModel: ObservableObject {
     }
 
     func adjustOffset(_ lang: SubLang, by ms: Int) {
-        if lang == .ja { jaOffsetMs += ms } else { enOffsetMs += ms }
+        setOffset(lang, (lang == .ja ? jaOffsetMs : enOffsetMs) + ms, source: "manual")
+        let v = Double(lang == .ja ? jaOffsetMs : enOffsetMs) / 1000
+        flash(String(format: "%@ timing %@%.1f s", lang.label, v > 0 ? "+" : (v < 0 ? "−" : "±"), abs(v)))
+    }
+
+    func setOffset(_ lang: SubLang, _ ms: Int, source: String) {
+        if lang == .ja { jaOffsetMs = ms } else { enOffsetMs = ms }
+        if source == "manual" { offsetNote = nil }
         refreshLines()
+        guard let current else { return }
+        var all = UserDefaults.standard.dictionary(forKey: "offsets") ?? [:]
+        all[current.url.path] = ["ja": jaOffsetMs, "en": enOffsetMs, "source": source, "note": offsetNote ?? ""]
+        UserDefaults.standard.set(all, forKey: "offsets")
+    }
+
+    func savedOffsets(for url: URL) -> [String: Any]? {
+        UserDefaults.standard.dictionary(forKey: "offsets")?[url.path] as? [String: Any]
+    }
+
+    private func loadOffsets(for url: URL) {
+        let saved = savedOffsets(for: url)
+        jaOffsetMs = saved?["ja"] as? Int ?? 0
+        enOffsetMs = saved?["en"] as? Int ?? 0
+        let note = saved?["note"] as? String ?? ""
+        offsetNote = note.isEmpty ? nil : note
+    }
+
+    /// Re-run detection for the current video (from the settings popover).
+    func redetectOffset() {
+        guard let current else { return }
+        let token = loadToken
+        Task {
+            guard let playable = try? await Remuxer.playableURL(for: current.url, progress: { _ in }) else { return }
+            self.autoAlignJapanese(playable: playable, token: token, force: true)
+        }
+    }
+
+    /// Estimates how far the Japanese subtitles are off, using the speech in the audio and,
+    /// when available, the English subtitles. Applies it only when the evidence agrees.
+    func autoAlignJapanese(playable: URL, token: UUID, force: Bool = false) {
+        guard let ja = tracks[.ja]?.cues, !ja.isEmpty else {
+            // Japanese may still be loading (embedded); try again shortly.
+            if !force { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.loadToken == token, self.tracks[.ja] != nil else { return }
+                self.autoAlignJapanese(playable: playable, token: token, force: true)
+            } }
+            return
+        }
+        let en = tracks[.en]?.cues
+        isAligning = true
+        Task.detached(priority: .utility) {
+            let env = (try? await Aligner.envelope(of: playable)) ?? []
+            let decision = Aligner.decideJapaneseOffset(ja: ja, en: en, envelope: env)
+            await MainActor.run {
+                self.isAligning = false
+                guard self.loadToken == token else { return }
+                NSLog("DualSub align: \(decision.log)")
+                if let ms = decision.offsetMs {
+                    self.offsetNote = decision.note
+                    self.setOffset(.ja, ms, source: "auto")
+                    if ms != 0 { self.flash(decision.note) }
+                } else {
+                    self.offsetNote = decision.note
+                    self.setOffset(.ja, self.jaOffsetMs, source: "auto")
+                    if force { self.flash(decision.note) }
+                }
+            }
+        }
     }
 
     func toggleFullScreen() { NSApp.keyWindow?.toggleFullScreen(nil) }

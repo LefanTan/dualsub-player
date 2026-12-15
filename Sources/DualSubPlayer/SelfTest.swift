@@ -21,6 +21,7 @@ enum SelfTest {
         m.seek(to: seekTo)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             MainActor.assumeIsolated {
+                log("offsets: ja=\(m.jaOffsetMs)ms en=\(m.enOffsetMs)ms note=\(m.offsetNote ?? "-")")
                 log("t=\(m.time) playing=\(m.isPlaying) ja=\(m.jaLine ?? "nil") | en=\(m.enLine ?? "nil")")
                 if let ja = m.jaLine {
                     let row = ja.components(separatedBy: "\n").last!

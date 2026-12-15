@@ -86,6 +86,12 @@ enum SubtitleParser {
             }
             t = r.precomposedStringWithCanonicalMapping
         }
+        if lang != .en {
+            // Netflix-style inline readings, e.g. 奴(やつ)ら → 奴ら (the app shows its own furigana).
+            t = t.replacingOccurrences(of: "(?<=[\\p{Han}々〆ヶ])[(（][\\p{Hiragana}ー]+[)）]", with: "", options: .regularExpression)
+            // Halfwidth arrows/brackets used by some TV subs.
+            t = t.replacingOccurrences(of: "➡", with: "")
+        }
         let lines = t.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }

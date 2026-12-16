@@ -113,10 +113,14 @@ enum KeyHandler {
         let m = PlayerModel.shared
         switch event.keyCode {
         case 49: m.togglePlay(); return true            // space
-        case 123, 124 where event.modifierFlags.contains(.shift) && m.selection != nil:   // ⇧←/→ extend selection
-            m.extendSelection(by: event.keyCode == 123 ? -1 : 1); return true
-        case 123: m.seek(by: -5); return true           // left
-        case 124: m.seek(by: 5); return true            // right
+        case 123, 124:                                   // ← / →
+            // ⇧←/→ extends a subtitle selection when one exists; otherwise arrows always seek ∓5 s.
+            // (Not `case 123, 124 where …`: a Swift `where` binds only to the last pattern, so 123
+            // matched unconditionally and plain ← never seeked.)
+            let dir = event.keyCode == 123 ? -1 : 1
+            if event.modifierFlags.contains(.shift), m.selection != nil { m.extendSelection(by: dir) }
+            else { m.seek(by: Double(5 * dir)) }
+            return true
         case 53: if m.selection != nil || !m.results.isEmpty { m.closeLookup(); return true }; return false // esc
         default: break
         }

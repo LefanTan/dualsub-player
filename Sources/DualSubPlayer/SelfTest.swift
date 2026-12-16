@@ -62,6 +62,7 @@ enum SelfTest {
         _ = KeyHandler.handle(key("", 124)); let t4 = m.time
         _ = KeyHandler.handle(key("", 123)); let t5 = m.time
         log(String(format: "keys: start %.2f, D→%.2f, D→%.2f, A→%.2f, →%.2f, ←%.2f", t0, t1, t2, t3, t4, t5))
+        arrowRegression()
         _ = KeyHandler.handle(key("s", 1)); log(String(format: "S→%.2f ja=%@", m.time, m.jaLine ?? "nil"))
         _ = KeyHandler.handle(key("j", 38)); let ja = m.showJA
         _ = KeyHandler.handle(key("j", 38))
@@ -75,6 +76,41 @@ enum SelfTest {
                 log("done")
             }
         }
+    }
+
+    static func key(_ code: UInt16, shift: Bool) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift, .function, .numericPad] : [.function, .numericPad],
+                         timestamp: 0, windowNumber: 0, context: nil,
+                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+    }
+
+    /// Regression: plain ←/→ must always seek ∓5 s, with or without a subtitle selection;
+    /// ⇧←/→ extends a selection only when one exists (else it seeks too).
+    static func arrowRegression() {
+        let m = PlayerModel.shared
+        var fails: [String] = []
+        func check(_ name: String, _ ev: NSEvent, expectDelta: Double) {
+            let before = m.time
+            let handled = KeyHandler.handle(ev)
+            let d = m.time - before
+            if !handled || abs(d - expectDelta) > 0.05 { fails.append(String(format: "%@ Δ%.2f (want %.0f, handled %@)", name, d, expectDelta, handled ? "yes" : "no")) }
+        }
+        m.closeLookup()
+        if m.time < 20 { m.seek(to: 30) }
+        check("← no selection", key(123, shift: false), expectDelta: -5)
+        check("→ no selection", key(124, shift: false), expectDelta: 5)
+        check("⇧← no selection", key(123, shift: true), expectDelta: -5)
+        check("⇧→ no selection", key(124, shift: true), expectDelta: 5)
+        let line = "テスト行です"
+        m.selectRange(line: line, lineIndex: 0, start: 2, length: 1)
+        check("⇧→ with selection", key(124, shift: true), expectDelta: 0)
+        if m.selection?.length != 2 { fails.append("⇧→ did not extend selection (len \(m.selection?.length ?? -1))") }
+        check("⇧← with selection", key(123, shift: true), expectDelta: 0)
+        if m.selection?.length != 1 { fails.append("⇧← did not shrink selection (len \(m.selection?.length ?? -1))") }
+        check("← with selection", key(123, shift: false), expectDelta: -5)
+        check("→ with selection", key(124, shift: false), expectDelta: 5)
+        m.closeLookup()
+        log(fails.isEmpty ? "ARROWS PASS: ←/→ seek ∓5 s with and without selection; ⇧←/→ extend selection" : "ARROWS FAIL: " + fails.joined(separator: "; "))
     }
 
     static func aiTests(_ out: String) {

@@ -97,6 +97,8 @@ final class PlayerModel: ObservableObject {
     @Published var knownWords: Set<String> = EpisodeVocab.knownWords()
     @AppStorage("prepareVocabNext") var prepareVocabNext = false { willSet { objectWillChange.send() } }
     var vocabTask: Task<Void, Never>?
+    var grammarTask: Task<Void, Never>?
+    @Published var knownGrammar: Set<String> = EpisodeGrammar.knownGrammar()
     var originalClipToken: UUID?
     private(set) var lastJaLine: String?
 

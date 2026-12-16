@@ -475,6 +475,10 @@ enum MockAI {
     static func respond(user: String, schema: [String: Any]) -> (Any, ClaudeClient.Usage) {
         let usage = ClaudeClient.Usage(input: 1200, output: 300, cacheRead: 0, cacheWrite: 0)
         let props = schema["properties"] as? [String: Any] ?? [:]
+        if props["points"] != nil {
+            return (["points": [["pattern": "〜ちゃう", "meaning": "[mock] finish / regret", "register": "casual",
+                                 "formation": "て-form + しまう", "examples": [["cue": 2, "hit": ""], ["cue": 3, "hit": ""]]]]], usage)
+        }
         if props["words"] != nil {
             return (["words": (1...10).map { ["candidate": $0, "word": "", "reading": "", "meaning": "[mock] meaning \($0)",
                                               "level": "N3", "note": "[mock] note", "examples": [Int]()] as [String: Any] }], usage)

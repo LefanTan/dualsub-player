@@ -19,8 +19,8 @@ struct ContentView: View {
                             .help("Copy the current subtitle line(s)")
                         Button { model.explainCurrentLine() } label: { Label("Explain", systemImage: "sparkles") }
                             .help("Explain the current Japanese line's grammar with AI (G)")
-                        Button { model.toggleVocab() } label: { Label("Episode Vocab", systemImage: "character.book.closed.ja") }
-                            .help(model.hasJapaneseSubs ? "Episode vocab: key words to learn before watching (V)"
+                        Button { model.toggleVocab() } label: { Label("Episode Prep", systemImage: "character.book.closed.ja") }
+                            .help(model.hasJapaneseSubs ? "Episode prep: key vocab and grammar to learn before watching (V)"
                                                         : "Episode vocab needs Japanese subtitles for this episode")
                             .disabled(!model.hasJapaneseSubs)
                         Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Text("JA") }
@@ -744,49 +744,149 @@ struct VocabPanel: View {
             if let st = model.vocabState {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Label("Episode Vocab", systemImage: "character.book.closed.ja").font(.headline)
+                        Label("Episode Prep", systemImage: "character.book.closed.ja").font(.headline)
                         Spacer()
                         if st.fromCache { Text("saved").font(.caption2).foregroundStyle(.secondary) }
                         if st.result != nil {
                             Button { model.copyVocab() } label: { Image(systemName: "doc.on.doc") }
-                                .buttonStyle(.borderless).help("Copy the list as Markdown")
+                                .buttonStyle(.borderless).help("Copy vocab and grammar as Markdown")
                             Button { model.exportVocab() } label: { Image(systemName: "square.and.arrow.down") }
-                                .buttonStyle(.borderless).help("Save the list as a Markdown file")
+                                .buttonStyle(.borderless).help("Save vocab and grammar as a Markdown file")
                         }
                         Button { model.openVocab(regenerate: true) } label: { Image(systemName: "arrow.clockwise") }
-                            .buttonStyle(.borderless).help("Regenerate (skips words you marked as known)").disabled(st.loading)
+                            .buttonStyle(.borderless).help("Regenerate vocab and grammar (skips what you marked as known)")
+                            .disabled(st.loading || st.grammarLoading)
                         Button { model.closeVocab() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
                     }
                     Text(model.current?.name ?? st.video.deletingPathExtension().lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    if st.loading {
-                        TimelineView(.periodic(from: st.started, by: 1)) { ctx in
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text(st.phase).foregroundStyle(.secondary)
-                                Spacer()
-                                Text("\(Int(ctx.date.timeIntervalSince(st.started))) s").monospacedDigit().foregroundStyle(.tertiary)
-                            }
-                        }
-                        Text("Picking the 10 words that matter most for this episode. Usually 20–60 s; you can keep watching.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    Picker("", selection: Binding(get: { model.vocabState?.tab ?? .vocab }, set: { model.vocabState?.tab = $0 })) {
+                        Text(st.result.map { "Vocab (\($0.words.count))" } ?? "Vocab").tag(PrepTab.vocab)
+                        Text(st.grammar.map { "Grammar (\($0.count))" } ?? "Grammar").tag(PrepTab.grammar)
                     }
-                    if let err = st.error {
-                        Text(err).foregroundStyle(.red).textSelection(.enabled)
-                        Button("Try Again") { model.openVocab(regenerate: true) }
-                    }
-                    if let r = st.result {
-                        ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in
-                            VocabCard(index: i + 1, word: w)
-                        }
-                        Text("\(r.model) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
-                            .font(.caption2).foregroundStyle(.tertiary)
-                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    if st.tab == .vocab { vocab(st) } else { grammar(st) }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    @ViewBuilder func loading(since: Date, _ text: String, _ hint: String) -> some View {
+        TimelineView(.periodic(from: since, by: 1)) { ctx in
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(text).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int(ctx.date.timeIntervalSince(since))) s").monospacedDigit().foregroundStyle(.tertiary)
+            }
+        }
+        Text(hint).font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder func vocab(_ st: VocabState) -> some View {
+        if st.loading {
+            loading(since: st.started, st.phase, "Picking the 10 words that matter most for this episode. Usually 10–30 s; you can keep watching.")
+        }
+        if let err = st.error {
+            Text(err).foregroundStyle(.red).textSelection(.enabled)
+            Button("Try Again") { model.openVocab(regenerate: true) }
+        }
+        if let r = st.result {
+            ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in VocabCard(index: i + 1, word: w) }
+            Text("\(r.model) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
+                .font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder func grammar(_ st: VocabState) -> some View {
+        if st.grammarLoading {
+            loading(since: st.grammarStarted, "Asking Claude (\(EpisodeGrammar.model)) for the episode's key grammar…",
+                    "Picking the 6–8 grammar points that matter most for following this episode's dialogue.")
+        }
+        if let err = st.grammarError {
+            Text(err).foregroundStyle(.red).textSelection(.enabled)
+            Button("Try Again") { model.regenerateGrammar() }
+        }
+        if let g = st.grammar {
+            ForEach(Array(g.enumerated()), id: \.offset) { i, p in GrammarCard(index: i + 1, point: p) }
+            if let sec = st.grammarSeconds {
+                Text("\(EpisodeGrammar.model) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+    }
+}
+
+/// An example line from the episode: timestamp jumps there; the grammar part is highlighted; 🔊 speaks it.
+struct ExampleRow: View {
+    @EnvironmentObject var model: PlayerModel
+    var example: VocabExample
+
+    var highlighted: AttributedString {
+        var a = AttributedString(example.ja)
+        if let hit = example.hit, let r = a.range(of: hit) {
+            a[r].foregroundColor = .orange
+            a[r].font = .system(size: 14, weight: .semibold)
+        }
+        return a
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Button { model.jump(to: example) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(EpisodeVocab.timestamp(example.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(highlighted).font(.system(size: 14))
+                        if let en = example.en { Text(en).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Jump to \(EpisodeVocab.timestamp(example.start))")
+            SpeakButton(text: example.ja, size: 11)
+        }
+        .padding(.leading, 28)
+    }
+}
+
+struct GrammarCard: View {
+    @EnvironmentObject var model: PlayerModel
+    var index: Int
+    var point: GrammarPoint
+
+    var known: Bool { model.knownGrammar.contains(point.pattern) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("\(index)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
+                Text(point.pattern).font(.system(size: 18, weight: .semibold)).foregroundStyle(.orange)
+                if !point.register.isEmpty {
+                    Text(point.register).font(.caption.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                }
+                Spacer()
+            }
+            Text(point.meaning).font(.system(size: 14, weight: .medium)).padding(.leading, 28)
+            if !point.formation.isEmpty {
+                Text(point.formation).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+            }
+            ForEach(point.examples, id: \.self) { e in ExampleRow(example: e) }
+            Button(known ? "Known ✓" : "I know this") { model.markGrammarKnown(point.pattern, !known) }
+                .help(known ? "Remove from your known grammar" : "Add to your known grammar; future lists skip it")
+                .controlSize(.small)
+                .padding(.leading, 28)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .opacity(known ? 0.5 : 1)
+        .textSelection(.enabled)
     }
 }
 
@@ -820,23 +920,7 @@ struct VocabCard: View {
             if !word.note.isEmpty {
                 Text(word.note).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
             }
-            ForEach(word.examples, id: \.self) { e in
-                Button { model.jump(to: e) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(EpisodeVocab.timestamp(e.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(e.ja).font(.system(size: 14))
-                            if let en = e.en { Text(en).font(.caption).foregroundStyle(.secondary) }
-                        }
-                        .multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Jump to \(EpisodeVocab.timestamp(e.start))")
-                .padding(.leading, 28)
-            }
+            ForEach(word.examples, id: \.self) { e in ExampleRow(example: e) }
             HStack(spacing: 12) {
                 Button(known ? "Known ✓" : "I know this") { known ? model.unmarkKnown(word.word) : model.markKnown(word.word) }
                     .help(known ? "Remove from your known words" : "Add to your known words; future lists skip it")

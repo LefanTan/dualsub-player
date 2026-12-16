@@ -52,7 +52,7 @@ struct DualSubPlayerApp: App {
                 Button("Re-detect Japanese Timing") { model.redetectOffset() }
                 Divider()
                 Button("Explain Current Line  (G)") { model.explainCurrentLine() }
-                Button("Episode Vocab  (V)") { model.toggleVocab() }
+                Button("Episode Prep: Vocab & Grammar  (V)") { model.toggleVocab() }
                 Button(model.translation == nil ? "Translate Episode with AI" : "Cancel AI Translation") {
                     model.translation == nil ? model.translateEpisode() : model.cancelTranslation()
                 }
@@ -289,24 +289,25 @@ enum CommandLineTool {
             sem.wait()
             return true
         case "--vocab":
-            // --vocab video.mkv [--fresh]: build (or show the cached) episode vocab list and print it.
+            // --vocab video.mkv [--fresh]: build (or show the saved) episode vocab + grammar and print it.
             let sem = DispatchSemaphore(value: 0)
             Task.detached {
                 let url = URL(fileURLWithPath: args[2])
-                if !args.contains("--fresh"), let r = EpisodeVocab.cached(url) {
-                    print("(cached)\n" + EpisodeVocab.markdown(r)); sem.signal(); return
-                }
-                let t0 = Date()
                 let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
-                print("subtitles: \(ja.count) Japanese, \(en?.count ?? 0) English cues (\(String(format: "%.1f", Date().timeIntervalSince(t0)))s)")
-                let t1 = Date()
-                let cands = EpisodeVocab.candidates(ja: ja, known: EpisodeVocab.knownWords())
-                print(String(format: "candidates (%.2fs): ", Date().timeIntervalSince(t1)) + cands.prefix(40).map { "\($0.headword)×\($0.count)" }.joined(separator: " "))
+                var cached = args.contains("--fresh") ? nil : EpisodeVocab.cached(url)
+                if let c = cached, c.grammar != nil { print("(saved)\n" + EpisodeVocab.markdown(c)); sem.signal(); return }
+                print("subtitles: \(ja.count) Japanese, \(en?.count ?? 0) English cues")
+                print("grammar pre-scan: " + EpisodeGrammar.scan(ja: ja).prefix(15).map { "\($0.label.components(separatedBy: " ").first!)×\($0.count)" }.joined(separator: " "))
                 do {
-                    let r = try await EpisodeVocab.run(video: url, ja: ja, en: en, known: EpisodeVocab.knownWords()) { print($0) }
+                    let t0 = Date()
+                    async let g = EpisodeGrammar.run(video: url, ja: ja, en: en, known: EpisodeGrammar.knownGrammar())
+                    if cached == nil { cached = try await EpisodeVocab.run(video: url, ja: ja, en: en, known: EpisodeVocab.knownWords()) { print($0) } }
+                    let gr = try await g
+                    var r = cached!
+                    r.grammar = gr.points; r.grammarSeconds = gr.seconds; r.grammarUsage = gr.usage
                     EpisodeVocab.save(r, for: url)
                     print(EpisodeVocab.markdown(r))
-                    print(String(format: "%d words · %d candidates · %.1fs · %@ · %@", r.words.count, r.candidates, r.seconds, r.model, r.usage))
+                    print(String(format: "vocab %.1fs (%@) · grammar %.1fs (%@) · wall %.1fs", r.seconds, r.usage, gr.seconds, gr.usage, Date().timeIntervalSince(t0)))
                 } catch { print("error: \(error.localizedDescription)") }
                 sem.signal()
             }

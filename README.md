@@ -33,12 +33,15 @@ click-to-look-up words from a bundled JMdict dictionary.
   Explain's *Play original* replays the line's audio from the episode and returns to where you were.
   Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
 - **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
-- **Episode Vocab (V, or the 📖 あ button)** lists the 10 words most worth learning before you watch: the app
+- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the 10 words most worth learning before you watch: the app
   scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
   short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
   Lists are saved per episode; *Regenerate*, copy or save as Markdown. Settings can prepare the next episode's
   list in the background.
+  *Grammar* lists the 6–8 grammar points that matter most for the episode's dialogue (casual contractions, rough /
+  childish / dialect speech, conditionals, passive…) with meaning, register, how it's formed and 2–3 real lines with
+  the pattern highlighted. A local pre-scan of ~40 patterns guides Claude; both lists are made in parallel (~15–20 s).
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
   translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
@@ -70,7 +73,7 @@ across both rows if needed (it's looked up when you let go); right-click either 
 | J / E | toggle Japanese / English |
 | F | fullscreen |
 | G | explain the current line (AI) |
-| V | episode vocab: the 10 words to learn before watching (AI) |
+| V | episode prep: the vocab and grammar to learn before watching (AI) |
 | P | hear the pronunciation of the lookup word / Explain line / current line |
 | Esc | close the lookup card, else the Vocab / Explain panel |
 | ⌘C | copy selection / current Japanese line |

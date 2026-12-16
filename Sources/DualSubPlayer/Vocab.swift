@@ -14,6 +14,7 @@ struct VocabExample: Codable, Equatable, Hashable {
     var ja: String
     var en: String?
     var start: Double          // cue start in subtitle-file time (the Japanese offset is applied when jumping)
+    var hit: String? = nil     // grammar examples: the part of the line that shows the pattern
 }
 
 struct VocabWord: Codable, Equatable, Identifiable {
@@ -36,7 +37,13 @@ struct VocabResult: Codable, Equatable {
     var candidates: Int
     var model: String
     var usage: String
+    // Grammar section (nil in lists saved before it existed; those are upgraded on open).
+    var grammar: [GrammarPoint]?
+    var grammarSeconds: Double?
+    var grammarUsage: String?
 }
+
+enum PrepTab: String { case vocab, grammar }
 
 struct VocabState: Equatable {
     var video: URL
@@ -46,6 +53,13 @@ struct VocabState: Equatable {
     var result: VocabResult?
     var error: String?
     var fromCache = false
+    var grammar: [GrammarPoint]?
+    var grammarLoading = false
+    var grammarStarted = Date()
+    var grammarError: String?
+    var grammarSeconds: Double?
+    var grammarUsage: String?
+    var tab: PrepTab = .vocab
 }
 
 enum EpisodeVocab {
@@ -307,6 +321,17 @@ enum EpisodeVocab {
                 md += "   - [\(timestamp(e.start))] \(e.ja)" + (e.en.map { " — \($0)" } ?? "") + "\n"
             }
         }
+        if let g = r.grammar, !g.isEmpty {
+            md += "\n## Grammar\n\n"
+            for (i, p) in g.enumerated() {
+                md += "\(i + 1). **\(p.pattern)**" + (p.register.isEmpty ? "" : "  `\(p.register)`") + "\n"
+                md += "   - \(p.meaning)\n"
+                if !p.formation.isEmpty { md += "   - Form: \(p.formation)\n" }
+                for e in p.examples {
+                    md += "   - [\(timestamp(e.start))] \(e.ja)" + (e.en.map { " — \($0)" } ?? "") + "\n"
+                }
+            }
+        }
         return md
     }
 }
@@ -323,13 +348,19 @@ extension PlayerModel {
         guard let ja = tracks[.ja]?.cues, !ja.isEmpty else { flash("This episode has no Japanese subtitles"); return }
         if isPlaying { player.pause() }
         if explainState != nil { closeExplain() }
-        if !regenerate, let r = EpisodeVocab.cached(item.url) {
-            vocabState = VocabState(video: item.url, loading: false, result: r, fromCache: true)
+        let en = tracks[.en]?.cues, url = item.url
+        let tab = vocabState?.tab ?? .vocab
+        if !regenerate, let r = EpisodeVocab.cached(url) {
+            vocabState = VocabState(video: url, loading: false, result: r, fromCache: true, grammar: r.grammar,
+                                    grammarSeconds: r.grammarSeconds, grammarUsage: r.grammarUsage)
+            vocabState?.tab = tab
+            if r.grammar == nil { startGrammar(url: url, ja: ja, en: en) }   // upgrade a vocab-only list
             return
         }
         vocabTask?.cancel()
-        vocabState = VocabState(video: item.url)
-        let en = tracks[.en]?.cues, known = knownWords, url = item.url
+        vocabState = VocabState(video: url)
+        vocabState?.tab = tab
+        let known = knownWords
         vocabTask = Task {
             do {
                 let r = try await Task.detached(priority: .userInitiated) {
@@ -337,9 +368,11 @@ extension PlayerModel {
                         Task { @MainActor in if self.vocabState?.video == url, self.vocabState?.loading == true { self.vocabState?.phase = p } }
                     }
                 }.value
-                if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] != "1" { EpisodeVocab.save(r, for: url) }
                 NSLog("DualSub vocab: %d words in %.1fs · %@", r.words.count, r.seconds, r.usage)
-                if vocabState?.video == url { vocabState = VocabState(video: url, loading: false, result: r) }
+                guard vocabState?.video == url else { return }
+                vocabState?.loading = false
+                vocabState?.result = r
+                savePrep()
             } catch is CancellationError {
             } catch {
                 if Task.isCancelled { return }
@@ -347,12 +380,61 @@ extension PlayerModel {
                 if vocabState?.video == url { vocabState?.loading = false; vocabState?.error = error.localizedDescription }
             }
         }
+        startGrammar(url: url, ja: ja, en: en)
+    }
+
+    func regenerateGrammar() {
+        guard let st = vocabState, let ja = tracks[.ja]?.cues, current?.url == st.video else { return }
+        startGrammar(url: st.video, ja: ja, en: tracks[.en]?.cues)
+    }
+
+    private func startGrammar(url: URL, ja: [Cue], en: [Cue]?) {
+        grammarTask?.cancel()
+        vocabState?.grammarLoading = true
+        vocabState?.grammarError = nil
+        vocabState?.grammarStarted = Date()
+        let known = knownGrammar
+        grammarTask = Task {
+            do {
+                let g = try await Task.detached(priority: .userInitiated) {
+                    try await EpisodeGrammar.run(video: url, ja: ja, en: en, known: known)
+                }.value
+                NSLog("DualSub grammar: %d points in %.1fs · %@", g.points.count, g.seconds, g.usage)
+                guard vocabState?.video == url else { return }
+                vocabState?.grammarLoading = false
+                vocabState?.grammar = g.points
+                vocabState?.grammarSeconds = g.seconds
+                vocabState?.grammarUsage = g.usage
+                savePrep()
+            } catch is CancellationError {
+            } catch {
+                if Task.isCancelled { return }
+                NSLog("DualSub grammar error: %@", error.localizedDescription)
+                if vocabState?.video == url { vocabState?.grammarLoading = false; vocabState?.grammarError = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Saves vocab + grammar together once the vocab list exists.
+    private func savePrep() {
+        guard let st = vocabState, var r = st.result else { return }
+        r.grammar = st.grammar ?? r.grammar
+        r.grammarSeconds = st.grammarSeconds ?? r.grammarSeconds
+        r.grammarUsage = st.grammarUsage ?? r.grammarUsage
+        vocabState?.result = r
+        if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] != "1" { EpisodeVocab.save(r, for: st.video) }
     }
 
     func closeVocab() {
-        vocabTask?.cancel()
-        vocabTask = nil
+        vocabTask?.cancel(); vocabTask = nil
+        grammarTask?.cancel(); grammarTask = nil
         vocabState = nil
+    }
+
+    func markGrammarKnown(_ p: String, _ known: Bool) {
+        if known { knownGrammar.insert(p) } else { knownGrammar.remove(p) }
+        EpisodeGrammar.setKnownGrammar(knownGrammar)
+        if known { flash("Added \(p) to known grammar") }
     }
 
     func markKnown(_ word: String) {
@@ -392,12 +474,14 @@ extension PlayerModel {
         guard prepareVocabNext, let i = videos.firstIndex(of: item), videos.indices.contains(i + 1) else { return }
         let next = videos[i + 1].url
         guard EpisodeVocab.cached(next) == nil else { return }
-        let known = knownWords
+        let known = knownWords, knownG = knownGrammar
         Task.detached(priority: .utility) {
             let (ja, en) = EpisodeVocab.loadSubtitles(for: next)
             guard !ja.isEmpty else { return }
             do {
-                let r = try await EpisodeVocab.run(video: next, ja: ja, en: en, known: known) { _ in }
+                async let g = try? EpisodeGrammar.run(video: next, ja: ja, en: en, known: knownG)
+                var r = try await EpisodeVocab.run(video: next, ja: ja, en: en, known: known) { _ in }
+                if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage }
                 EpisodeVocab.save(r, for: next)
                 NSLog("DualSub vocab: prepared next episode (%.1fs)", r.seconds)
             } catch { NSLog("DualSub vocab (next episode) error: %@", error.localizedDescription) }

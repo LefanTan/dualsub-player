@@ -213,7 +213,7 @@ enum SelfTest {
         let t0 = Date()
         func poll() {
             let st = m.vocabState
-            if st?.loading == true, Date().timeIntervalSince(t0) < 170 {
+            if st?.loading == true || st?.grammarLoading == true, Date().timeIntervalSince(t0) < 170 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { poll() } }
                 return
             }
@@ -221,6 +221,9 @@ enum SelfTest {
                        st == nil ? "closed" : "open", st?.fromCache == true ? "yes" : "no", st?.error ?? "-", st?.result?.words.count ?? 0,
                        m.isPlaying ? "yes" : "no"))
             for (i, w) in (st?.result?.words ?? []).enumerated() { log("  \(i + 1). \(w.word) (\(w.reading)) \(w.level) — \(w.meaning)") }
+            log("grammar: \(st?.grammar?.count ?? 0) points, error=\(st?.grammarError ?? "-"), saved with grammar=\(m.current.flatMap { EpisodeVocab.cached($0.url)?.grammar?.count } ?? 0)")
+            for (i, g) in (st?.grammar ?? []).enumerated() { log("  G\(i + 1). \(g.pattern) [\(g.register)] — \(g.examples.count) examples, hits \(g.examples.compactMap(\.hit))") }
+            m.vocabState?.tab = .grammar
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 MainActor.assumeIsolated {
                     snapshot(out)

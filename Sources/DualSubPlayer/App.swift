@@ -25,6 +25,9 @@ struct DualSubPlayerApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open Folder…") { model.openFolderPanel() }.keyboardShortcut("o")
             }
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts  (?)") { model.showShortcuts = true }
+            }
             CommandMenu("Playback") {
                 Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }
                 Button("Back 5 Seconds") { model.seek(by: -5) }
@@ -66,6 +69,7 @@ struct DualSubPlayerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
     private var clickMonitor: Any?
+    private var tipTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -77,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return handled ? nil : event
         }
         // A click anywhere outside the lookup card (and outside the Japanese line, where it picks another word) closes it.
+        // SwiftUI rebuilds toolbar items as state changes, so re-apply their tooltips now and then (cheap).
+        tipTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in MainActor.assumeIsolated { ToolbarTips.apply() } }
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
             MainActor.assumeIsolated { OutsideClick.handle(event) }
             return event
@@ -139,6 +145,7 @@ enum KeyHandler {
         let m = PlayerModel.shared
         // Esc closes the lookup card (even while its search box is focused), else the Vocab or Explain panel.
         if event.keyCode == 53 {
+            if m.showShortcuts { m.showShortcuts = false; return true }
             if m.lookupOpen { m.closeLookup(); event.window?.makeFirstResponder(nil); return true }
             if m.vocabState != nil { m.closeVocab(); return true }
             if m.explainState != nil { m.closeExplain(); return true }
@@ -146,6 +153,7 @@ enum KeyHandler {
         }
         // Let text fields (lookup box, popover fields) receive typing.
         if let tv = event.window?.firstResponder as? NSTextView, tv.isEditable { return false }
+        if event.characters == "?" { m.showShortcuts.toggle(); return true }
         switch event.keyCode {
         case 49: m.togglePlay(); return true            // space
         case 123, 124:                                   // ← / →

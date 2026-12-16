@@ -23,12 +23,16 @@ struct ContentView: View {
                             .help(model.hasJapaneseSubs ? "Episode prep: key vocab and grammar to learn before watching (V)"
                                                         : "Episode vocab needs Japanese subtitles for this episode")
                             .disabled(!model.hasJapaneseSubs)
-                        Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Text("JA") }
+                        Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Label("JA", systemImage: "captions.bubble").labelStyle(.titleOnly) }
                             .help("Japanese subtitles (J)")
-                        Toggle(isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 })) { Text("EN") }
+                        Toggle(isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 })) { Label("EN", systemImage: "captions.bubble").labelStyle(.titleOnly) }
                             .help("English subtitles (E)")
                         Button { showSettings.toggle() } label: { Label("Subtitle Settings", systemImage: "captions.bubble") }
+                            .help("Subtitle settings: sources, timing, size, lookup")
                             .popover(isPresented: $showSettings, arrowEdge: .bottom) { SettingsPopover().environmentObject(model) }
+                        Button { model.showShortcuts.toggle() } label: { Label("Keyboard Shortcuts", systemImage: "keyboard") }
+                            .help("Keyboard shortcuts (?)")
+                            .popover(isPresented: $model.showShortcuts, arrowEdge: .bottom) { ShortcutsView() }
                     }
                 }
                 .navigationTitle(model.current?.name ?? "DualSub Player")
@@ -67,7 +71,7 @@ struct Playlist: View {
                 VStack(spacing: 12) {
                     Image(systemName: "folder.badge.plus").font(.system(size: 36)).foregroundStyle(.secondary)
                     Text("Open a folder of videos").foregroundStyle(.secondary)
-                    Button("Open Folder…") { model.openFolderPanel() }
+                    Button("Open Folder…") { model.openFolderPanel() }.help("Choose a folder of videos (⌘O)")
                     Text("or drop a folder here").font(.caption).foregroundStyle(.tertiary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -141,6 +145,7 @@ struct PlayerArea: View {
                          "AI translating \(tr.done)/\(tr.total) lines · \(tr.usage.summary)")
                         .font(.callout).foregroundStyle(.white).lineLimit(3)
                     Button(tr.error == nil ? "Cancel" : "Dismiss") { model.cancelTranslation() }
+                        .help(tr.error == nil ? "Stop the AI translation" : "Hide this message")
                 }
                 .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(tr.error == nil ? .black.opacity(0.75) : .red.opacity(0.8)))
                 .frame(maxWidth: 640)
@@ -575,27 +580,30 @@ struct SettingsPopover: View {
                 Section(lang.label) {
                     Toggle("Show", isOn: Binding(get: { lang == .ja ? model.showJA : model.showEN },
                                                  set: { if lang == .ja { model.showJA = $0 } else { model.showEN = $0 } }))
+                        .help(lang == .ja ? "Show Japanese subtitles (J)" : "Show English subtitles (E)")
                     Picker("Source", selection: Binding(get: { model.sources[lang] ?? .none },
                                                         set: { model.setSource($0, for: lang) })) {
                         ForEach(model.availableSources(lang), id: \.0.tag) { s in Text(s.1).tag(s.0) }
                     }
-                    Button("Load Subtitle File…") { model.loadSubtitlePanel(lang) }
+                    .help("Which subtitle track or file to use")
+                    Button("Load Subtitle File…") { model.loadSubtitlePanel(lang) }.help("Pick an .srt, .ass or .vtt file for this video")
                     HStack {
                         Text("Timing")
                         Spacer()
-                        Button("−100 ms") { model.adjustOffset(lang, by: -100) }
+                        Button("−100 ms") { model.adjustOffset(lang, by: -100) }.help(lang == .ja ? "Show Japanese earlier ([)" : "Show English earlier (⇧[)")
                         Text("\(lang == .ja ? model.jaOffsetMs : model.enOffsetMs) ms").monospacedDigit().frame(width: 70)
-                        Button("+100 ms") { model.adjustOffset(lang, by: 100) }
-                        Button("Reset") { model.adjustOffset(lang, by: -(lang == .ja ? model.jaOffsetMs : model.enOffsetMs)) }
+                        Button("+100 ms") { model.adjustOffset(lang, by: 100) }.help(lang == .ja ? "Show Japanese later (])" : "Show English later (⇧])")
+                        Button("Reset") { model.adjustOffset(lang, by: -(lang == .ja ? model.jaOffsetMs : model.enOffsetMs)) }.help("Back to 0 ms")
                     }
                     if lang == .ja {
                         HStack {
                             Text(model.isAligning ? "Detecting timing…" : (model.offsetNote ?? "Shortcuts: [ earlier, ] later (saved for this video)"))
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            Button("Re-detect") { model.redetectOffset() }.disabled(model.isAligning)
+                            Button("Re-detect") { model.redetectOffset() }.disabled(model.isAligning).help("Line the Japanese subtitles up with the audio again")
                         }
                         Toggle("Auto-align Japanese timing for new videos", isOn: Binding(get: { model.autoAlign }, set: { model.autoAlign = $0 }))
+                            .help("Match Japanese subtitle timing to the audio when a video opens")
                     } else {
                         Text("Shortcuts: ⇧[ earlier, ⇧] later (saved for this video)").font(.caption).foregroundStyle(.secondary)
                     }
@@ -603,15 +611,18 @@ struct SettingsPopover: View {
                         Text("Size")
                         Slider(value: Binding(get: { lang == .ja ? model.jaFontSize : model.enFontSize },
                                               set: { if lang == .ja { model.jaFontSize = $0 } else { model.enFontSize = $0 } }),
-                               in: 12...60)
+                               in: 12...60).help("Subtitle font size")
                     }
                 }
             }
             Section("Lookup") {
                 Toggle("Pause while the mouse is over Japanese subtitles", isOn: Binding(get: { model.pauseOnHover }, set: { model.pauseOnHover = $0 }))
+                    .help("Pauses so you can read; playback resumes when the mouse leaves")
                 Toggle("Look up words on hover (not just click)", isOn: Binding(get: { model.lookupOnHover }, set: { model.lookupOnHover = $0 }))
-                Toggle("Show furigana above Japanese line", isOn: $model.showFurigana)
+                    .help("Show the dictionary card as soon as the mouse is over a word")
+                Toggle("Show furigana above Japanese line", isOn: $model.showFurigana).help("Readings in small kana above kanji")
                 Toggle("Play next episode automatically", isOn: Binding(get: { model.autoplayNext }, set: { model.autoplayNext = $0 }))
+                    .help("When a video ends, start the next one in the folder")
             }
         }
         .formStyle(.grouped)
@@ -640,6 +651,7 @@ struct ExplainPanel: View {
                                 .buttonStyle(.borderless).help("Copy the explanation")
                         }
                         Button { model.closeExplain() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                            .help("Close (Esc)")
                     }
                     Text(st.line).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
                     HStack(spacing: 14) {
@@ -658,7 +670,7 @@ struct ExplainPanel: View {
                     }
                     if let err = st.error {
                         Text(err).foregroundStyle(.red).textSelection(.enabled)
-                        Button("Try Again") { model.explain(line: st.line) }
+                        Button("Try Again") { model.explain(line: st.line) }.help("Ask Claude again")
                     }
                     if let t = st.timing {
                         Text("\(st.model) · \(t.summary)").font(.caption2).foregroundStyle(.tertiary)
@@ -757,6 +769,7 @@ struct VocabPanel: View {
                             .buttonStyle(.borderless).help("Regenerate vocab and grammar (skips what you marked as known)")
                             .disabled(st.loading || st.grammarLoading)
                         Button { model.closeVocab() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                            .help("Close (Esc)")
                     }
                     Text(model.current?.name ?? st.video.deletingPathExtension().lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -764,7 +777,7 @@ struct VocabPanel: View {
                         Text(st.result.map { "Vocab (\($0.words.count))" } ?? "Vocab").tag(PrepTab.vocab)
                         Text(st.grammar.map { "Grammar (\($0.count))" } ?? "Grammar").tag(PrepTab.grammar)
                     }
-                    .pickerStyle(.segmented).labelsHidden()
+                    .pickerStyle(.segmented).labelsHidden().help("Switch between the episode's vocab and grammar")
                     if st.tab == .vocab { vocab(st) } else { grammar(st) }
                 }
                 .padding(16)
@@ -791,7 +804,7 @@ struct VocabPanel: View {
         }
         if let err = st.error {
             Text(err).foregroundStyle(.red).textSelection(.enabled)
-            Button("Try Again") { model.openVocab(regenerate: true) }
+            Button("Try Again") { model.openVocab(regenerate: true) }.help("Build the vocab list again")
         }
         if let r = st.result {
             ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in VocabCard(index: i + 1, word: w) }
@@ -807,7 +820,7 @@ struct VocabPanel: View {
         }
         if let err = st.grammarError {
             Text(err).foregroundStyle(.red).textSelection(.enabled)
-            Button("Try Again") { model.regenerateGrammar() }
+            Button("Try Again") { model.regenerateGrammar() }.help("Build the grammar list again")
         }
         if let g = st.grammar {
             ForEach(Array(g.enumerated()), id: \.offset) { i, p in GrammarCard(index: i + 1, point: p) }
@@ -951,26 +964,29 @@ struct NaturalVoiceSettings: View {
                     Text("Natural Japanese voice (VOICEVOX, free, runs on this Mac)").font(.caption)
                     Spacer()
                     Button("Download (\(Voicevox.totalDownloadMB) MB)") { Voicevox.shared.download() }
+                        .help("Download the free VOICEVOX voice for natural Japanese pronunciation")
                 }
             case .downloading(let f, let what):
                 HStack {
                     ProgressView(value: f).frame(width: 160)
                     Text(what).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { Voicevox.shared.cancelDownload() }
+                    Button("Cancel") { Voicevox.shared.cancelDownload() }.help("Stop the download")
                 }
             case .installed, .ready, .failed:
                 Toggle("Use the natural voice (VOICEVOX)", isOn: Binding(get: { Voicevox.enabled },
                                                                           set: { Voicevox.enabled = $0; model.objectWillChange.send(); vv.objectWillChange.send() }))
+                    .help("Off: use Apple's Japanese voice")
                 Picker("Voice", selection: $vv.voiceStyle) {
                     ForEach(Voicevox.voices) { Text($0.name).tag($0.style) }
                 }
                 .onChange(of: vv.voiceStyle) { _, _ in Voicevox.shared.prepare() }
+                .help("Which VOICEVOX speaker to use")
                 HStack {
-                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }
+                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }.help("Play a sample sentence")
                     if let l = Speech.shared.lastLatency { Text(String(format: "last clip %.2f s", l)).font(.caption2).foregroundStyle(.tertiary) }
                     Spacer()
-                    Button("Remove Downloaded Voices") { Voicevox.shared.remove() }
+                    Button("Remove Downloaded Voices") { Voicevox.shared.remove() }.help("Delete the VOICEVOX files from this Mac")
                 }
                 if case .failed(let e) = vv.state { Text("VOICEVOX error: \(e). Using Apple's voice instead.").font(.caption).foregroundStyle(.red) }
                 Text("Credit: \(Voicevox.voices.map(\.credit).joined(separator: ", ")). VOICEVOX CORE \(Voicevox.coreVersion) (MIT), Open JTalk dictionary. \(vv.voice.note)")
@@ -996,59 +1012,64 @@ struct SettingsView: View {
                 Picker("Use", selection: $backend) {
                     ForEach(AIBackend.allCases) { Text($0.label).tag($0.rawValue) }
                 }
-                .pickerStyle(.radioGroup)
+                .pickerStyle(.radioGroup).help("Where AI requests go")
                 if backend == AIBackend.claudeCode.rawValue {
                     Text("Runs the Claude Code command-line tool on this Mac with your Claude subscription; requests count toward your plan's usage limits. Install Claude Code and run `claude` once in Terminal to sign in.")
                         .font(.caption).foregroundStyle(.secondary)
-                    TextField("claude path (optional)", text: $claudePath, prompt: Text("found automatically"))
+                    TextField("claude path (optional)", text: $claudePath, prompt: Text("found automatically")).help("Path to the claude command; leave empty to find it automatically")
                 } else {
                     Text("Uses the Anthropic API, billed per token to your Console account. Credentials: the key below, else ANTHROPIC_API_KEY, else your `ant auth login`.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         SecureField(hasKey ? "API key saved in Keychain" : "sk-ant-…", text: $apiKey)
                         Button("Save") { ClaudeClient.storeAPIKey(apiKey); apiKey = ""; hasKey = ClaudeClient.storedAPIKey() != nil; check() }
-                            .disabled(apiKey.isEmpty)
-                        Button("Remove") { ClaudeClient.storeAPIKey(nil); hasKey = false; check() }.disabled(!hasKey)
+                            .disabled(apiKey.isEmpty).help("Save the key in your Keychain")
+                        Button("Remove") { ClaudeClient.storeAPIKey(nil); hasKey = false; check() }.disabled(!hasKey).help("Delete the saved key from your Keychain")
                     }
                 }
                 HStack {
                     Text(status.isEmpty ? "…" : status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
-                    Button("Check") { check() }
+                    Button("Check") { check() }.help("Test the AI connection")
                 }
                 Picker("Explain with", selection: Binding(get: { AI.explainModel }, set: { UserDefaults.standard.set($0, forKey: "explainModel"); model.objectWillChange.send() })) {
                     Text("Sonnet (fast, recommended)").tag("sonnet")
                     Text("Haiku (fastest, less precise)").tag("haiku")
                     Text("Opus (slowest, most detailed)").tag("opus")
                 }
+                .help("Which Claude model Explain (G) uses")
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
+                    .help("Start Explain in the background when playback pauses")
                 Text("Starts Explain in the background for the line on screen whenever playback pauses, so G opens instantly. Uses your plan for lines you may not open.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Text("Pronunciation voice: \(Speech.voiceDescription)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }
+                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }.help("Play a sample sentence")
                 }
                 Toggle("Speak slowly", isOn: Binding(get: { Speech.slow }, set: { Speech.slow = $0; model.objectWillChange.send() }))
+                    .help("Slower pronunciation for 🔊 and P")
                 NaturalVoiceSettings()
                 if !Speech.hasGoodVoice && !Voicevox.isInstalled {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Only a basic Japanese voice is installed. For much more natural speech, download an Enhanced or Premium Japanese voice (e.g. Kyoko or Otoya) in System Settings ▸ Accessibility ▸ Spoken Content ▸ System voice ▸ Manage Voices.")
                             .font(.caption).foregroundStyle(.secondary)
-                        Button("Open…") { Speech.openVoiceSettings() }
+                        Button("Open…") { Speech.openVoiceSettings() }.help("Open System Settings to download a better voice")
                     }
                 }
                 Toggle("Prepare episode vocab for the next episode", isOn: Binding(get: { model.prepareVocabNext }, set: { model.prepareVocabNext = $0 }))
+                    .help("Build the next episode's Episode Prep in the background")
                 Text("When an episode starts, quietly builds the next episode's vocab list (V) so it opens instantly. Uses your plan once per episode.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Text("Known words: \(model.knownWords.count)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Copy List") { model.copyText(model.knownWords.sorted().joined(separator: "\n"), label: "known words") }
-                        .disabled(model.knownWords.isEmpty)
-                    Button("Clear") { model.knownWords = []; EpisodeVocab.setKnownWords([]) }.disabled(model.knownWords.isEmpty)
+                        .disabled(model.knownWords.isEmpty).help("Copy your known words")
+                    Button("Clear") { model.knownWords = []; EpisodeVocab.setKnownWords([]) }.disabled(model.knownWords.isEmpty).help("Forget all known words")
                 }
                 Toggle("Translate new episodes with AI automatically", isOn: Binding(get: { model.autoTranslate }, set: { model.autoTranslate = $0 }))
+                    .help("When a new episode opens, translate its Japanese subtitles into English with AI")
                 Text("Session usage: \(model.aiUsageTotal.summary)").font(.caption).foregroundStyle(.secondary)
                 if let s = model.lastTranslationSummary { Text(s).font(.caption).foregroundStyle(.secondary) }
             }

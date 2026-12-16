@@ -80,6 +80,8 @@ enum SelfTest {
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_AI"] == "1" { aiTests(out); return }
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_SELECT"] == "1" { selectTests(out); return }
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_VOCAB"] == "1" { vocabTests(out); return }
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_UI"] == "1" { uiTests(out); return }
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_VOICE"] == "1" { voiceTest(); return }
                         snapshot(out)
                         keyTests()
                     }
@@ -196,6 +198,33 @@ enum SelfTest {
     }
 
     /// P speaks the lookup word (its kana reading) with a ja-JP voice; Explain bullets yield word + reading.
+    /// DUALSUB_TEST_VOICE=1: real VOICEVOX synthesis of a few clips, timed.
+    static func voiceTest() {
+        let m = PlayerModel.shared
+        m.closeLookup(); m.player.pause()
+        guard Voicevox.shared.usable else { log("VOICEVOX SKIP: state \(Voicevox.shared.state)"); log("done"); return }
+        var clips = ["今日はいい天気ですね。", "たべる", m.jaLine ?? "京都に行ってみたい"]
+        func next() {
+            guard !clips.isEmpty else { log("done"); return }
+            let text = clips.removeFirst()
+            let t0 = Date()
+            Speech.shared.speak(text)
+            func poll() {
+                let done = Speech.shared.last?.text == text.replacingOccurrences(of: "\n", with: " ") || Speech.shared.speaking == nil
+                if !done, Date().timeIntervalSince(t0) < 20 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { poll() } }; return
+                }
+                let l = Speech.shared.last
+                log(l?.voice.hasPrefix("voicevox") == true && l?.text == text.replacingOccurrences(of: "\n", with: " ")
+                    ? String(format: "VOICEVOX PASS: '%@' in %.2f s (%@)", text, Date().timeIntervalSince(t0), l!.voice)
+                    : "VOICEVOX FAIL: '\(text)' state \(Voicevox.shared.state), last \(String(describing: l))")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated { Speech.shared.stop(); next() } }
+            }
+            poll()
+        }
+        next()
+    }
+
     static func speechRegression() {
         let m = PlayerModel.shared
         var fails: [String] = []
@@ -203,18 +232,18 @@ enum SelfTest {
         m.lookup(phrase: "食べられなかった")
         _ = KeyHandler.handle(key("p", 35))
         Speech.shared.stop()
-        let l = Speech.shared.last
-        if l?.text != "たべる" { fails.append("P on lookup spoke \(l?.text ?? "nothing") (want たべる)") }
-        if l?.language != "ja-JP" { fails.append("voice language \(l?.language ?? "-")") }
+        if Speech.shared.lastRequest != "たべる" { fails.append("P on lookup spoke \(Speech.shared.lastRequest ?? "nothing") (want たべる)") }
+        if !Voicevox.shared.usable, Speech.shared.last?.language != "ja-JP" { fails.append("voice language \(Speech.shared.last?.language ?? "-")") }
         m.closeLookup()
         if let ja = m.jaLine {
             Speech.shared.speak(ja); Speech.shared.stop()
-            if Speech.shared.last?.text.contains(where: EpisodeVocab.isJapanese) != true { fails.append("line speech text not Japanese") }
+            if Speech.shared.lastRequest?.contains(where: EpisodeVocab.isJapanese) != true { fails.append("line speech text not Japanese") }
         }
         let head = MarkdownExplanation.japaneseHead("**ひき肉** (ひきにく) — ground meat")
         if head?.0 != "ひき肉" || head?.1 != "ひきにく" { fails.append("japaneseHead parse \(String(describing: head))") }
         if MarkdownExplanation.japaneseHead("**Translation:** hi") != nil { fails.append("japaneseHead matched English") }
         log("voice: \(Speech.voiceDescription) [\(Speech.shared.last?.voice ?? "-")]")
+
         log(fails.isEmpty ? "SPEECH PASS: P speaks lookup reading たべる with ja-JP voice; lines and Explain bullets speakable" : "SPEECH FAIL: " + fails.joined(separator: "; "))
     }
 
@@ -246,6 +275,64 @@ enum SelfTest {
     }
 
     /// V opens Episode Vocab (cached or generated), example click seeks, V again closes.
+    /// DUALSUB_TEST_UI=1 (with DUALSUB_AI_MOCK=1): every key in the Shortcuts list is handled, and every
+    /// button-like control on screen (toolbar, lookup card, Episode Prep, Shortcuts popover) has a tooltip.
+    static func uiTests(_ out: String) {
+        let m = PlayerModel.shared
+        m.closeLookup()
+        var unhandled: [String] = []
+        for g in ShortcutGroup.all { for s in g.items {
+            guard let t = s.test else { continue }
+            let flags: NSEvent.ModifierFlags = t.shift ? [.shift] : []
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                     characters: t.chars, charactersIgnoringModifiers: t.chars == "}" ? "]" : t.chars,
+                                     isARepeat: false, keyCode: t.code)!
+            if t.chars == "f" || t.code == 53 { continue }   // F: checked below (animation); Esc: checked with ?   // full screen: checked separately below (animation)
+            let wasJA = m.showJA, ja = m.jaOffsetMs, en = m.enOffsetMs, playing = m.isPlaying
+            if !KeyHandler.handle(e) { unhandled.append(s.keys) }
+            // undo side effects
+            m.showJA = wasJA; m.adjustOffset(.ja, by: ja - m.jaOffsetMs); m.adjustOffset(.en, by: en - m.enOffsetMs)
+            if m.isPlaying != playing { m.togglePlay() }
+            m.closeExplain(); m.closeVocab(); m.showShortcuts = false; Speech.shared.stop()
+        } }
+        let wasFS = NSApp.windows.contains { $0.styleMask.contains(.fullScreen) }
+        if !KeyHandler.handle(key("f", 3)) { unhandled.append("F") }
+        _ = KeyHandler.handle(key("?", 44)); let qOpens = m.showShortcuts
+        _ = KeyHandler.handle(key("", 53)); let escCloses = !m.showShortcuts
+        log(unhandled.isEmpty && qOpens && escCloses ? "SHORTCUTS PASS: every listed key is handled; ? opens the list, Esc closes it"
+            : "SHORTCUTS FAIL: unhandled \(unhandled), ? opens=\(qOpens), Esc closes=\(escCloses)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated {
+            if NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) }) != wasFS { _ = KeyHandler.handle(key("f", 3)) }
+            m.player.pause()
+            if let ja = m.jaLine, let tok = JMDict.tokenize(ja).first(where: \.isWord) { m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count) }
+            m.showShortcuts = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated {
+                // Toolbar buttons: the tooltip lives on the NSToolbarItem. (SwiftUI's .help elsewhere isn't visible
+                // to AppKit or accessibility, so scripts/check-tooltips.py checks those in the source instead.)
+                var missing: [String] = [], checked = 0
+                for w in NSApp.windows where w.isVisible {
+                    for item in w.toolbar?.items ?? [] where item.view != nil {
+                        checked += 1
+                        let button = item.view?.subviews.first as? NSButton
+                        let tip = button?.toolTip ?? item.toolTip ?? ""
+                        if tip.isEmpty { missing.append(item.label.isEmpty ? item.itemIdentifier.rawValue : item.label) }
+                        else { log("  toolbar '\(item.label)': \(tip)") }
+                    }
+                }
+                snapshot(out)
+                if let pop = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }),
+                   let v = pop.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + ".shortcuts.png"))
+                }
+                log(missing.isEmpty && checked > 0 ? "TOOLTIPS PASS: \(checked) toolbar buttons all have a tooltip"
+                    : "TOOLTIPS FAIL: \(checked) toolbar items, no tooltip on \(missing)")
+                m.showShortcuts = false; m.closeVocab(); m.closeLookup()
+                log("done")
+            } }
+        } }
+    }
+
     static func vocabTests(_ out: String) {
         let m = PlayerModel.shared
         m.closeLookup()

@@ -43,6 +43,7 @@ final class PlayerModel: ObservableObject {
 
     let player = AVPlayer()
     @Published var folder: URL?
+    @Published var showShortcuts = false
     @Published var videos: [VideoItem] = []
     @Published var current: VideoItem?
     @Published var status: String?

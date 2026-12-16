@@ -164,7 +164,7 @@ enum Remuxer {
         let mkv = try MKVFile(url: src)
         guard let vt = mkv.tracks.first(where: { $0.isVideo }) else { throw MKVError.unsupported("no video track") }
         let audios = mkv.tracks.filter { $0.isAudio }
-        let at = audios.first { ["jpn", "ja"].contains($0.language) } ?? audios.first { $0.isDefault } ?? audios.first
+        let at = audios.first { SubLang.jaCodes.contains($0.language.lowercased()) } ?? audios.first { $0.isDefault } ?? audios.first
         if vt.unsupportedCompression || (at?.unsupportedCompression ?? false) { throw MKVError.unsupported("compressed tracks") }
         let vfd = try videoFormat(vt)
         let afmt = try at.map(audioFormat)

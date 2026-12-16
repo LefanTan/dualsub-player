@@ -84,8 +84,16 @@ The first build downloads JMdict and builds the dictionary (about 50 MB, not sto
 | F | Full screen |
 | ⌘C | Copy the selection or current line |
 | Esc | Close the lookup card or side panel |
+| ? | Show all shortcuts (also the ⌨ toolbar button and Help ▸ Keyboard Shortcuts) |
+
+Hover over any button to see what it does and its shortcut.
 
 More detail on how things work is in [docs/how-it-works.md](docs/how-it-works.md).
+
+## License
+
+The app's own code is under the [MIT License](LICENSE). The dictionary data and the optional voices are not part of
+that grant: they keep their own licenses, listed below.
 
 ## Credits and licenses
 

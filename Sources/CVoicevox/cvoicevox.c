@@ -44,8 +44,8 @@ int vv_init(const char *core, const char *ort, const char *dict, char *err, size
     SYM(p_model_delete, "voicevox_voice_model_file_delete");
     SYM(p_query, "voicevox_synthesizer_create_audio_query");
     SYM(p_synthesis, "voicevox_synthesizer_synthesis");
-    SYM(p_json_free, "voicevox_json_free");
-    SYM(p_wav_free, "voicevox_wav_free");
+    SYM(p_json_free, "voicevox_string_free");
+    SYM(p_wav_free, "voicevox_bytes_free");
     SYM(p_msg, "voicevox_error_result_to_message");
     const void *rt = NULL; void *jt = NULL;
     Result r = p_ort_load_once((LoadOrtOptions){ ort }, &rt);

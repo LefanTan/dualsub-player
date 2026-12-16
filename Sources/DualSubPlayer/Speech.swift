@@ -50,6 +50,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
             .replacingOccurrences(of: "[（(][^）)]{1,12}[）)]", with: "", options: .regularExpression)   // speaker labels
             .trimmingCharacters(in: .whitespaces)
         guard !say.isEmpty else { return }
+        lastRequest = say
         let m = PlayerModel.shared
         if m.isPlaying { m.player.pause() }
         stopAll()
@@ -79,6 +80,8 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
     }
 
     private var player: AVAudioPlayer?
+    /// What the last speak() call asked to say (set at once, before any async synthesis; for the self-test).
+    private(set) var lastRequest: String?
     /// Seconds from click to audio for the last VOICEVOX clip (self-test / Settings).
     private(set) var lastLatency: Double?
 

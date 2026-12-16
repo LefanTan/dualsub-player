@@ -59,3 +59,17 @@ Technical notes moved from the README. Everything here describes the current cod
 ⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase,
 across both rows if needed (it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
 
+
+## Shortcuts and tooltips
+
+- Every shortcut is listed once, in `ShortcutGroup.all` (`Shortcuts.swift`). The ⌨ toolbar button, the **?** key
+  and Help ▸ Keyboard Shortcuts show that list. The UI self-test sends each listed key through the key handler,
+  so the list can't drift from what the keys do.
+- Every button has a tooltip. SwiftUI's `.help` doesn't reach toolbar buttons, so `ToolbarTips` sets those on the
+  AppKit toolbar items directly. `python3 scripts/check-tooltips.py` fails if any other control has no `.help`.
+
+## Self-tests (development)
+
+Run the debug build with `DUALSUB_OPEN=<video> DUALSUB_SELFTEST=<out.png>`; results go to `<out.png>.log`.
+Add `DUALSUB_TEST_UI=1 DUALSUB_AI_MOCK=1` for the shortcuts and toolbar-tooltip checks, `DUALSUB_TEST_VOCAB=1`
+for Episode Prep, and `DUALSUB_NO_ALIGN=1` to skip auto-alignment.

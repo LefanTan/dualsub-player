@@ -19,12 +19,6 @@ struct ContentView: View {
                             .help("Copy the current subtitle line(s)")
                         Button { model.explainCurrentLine() } label: { Label("Explain", systemImage: "sparkles") }
                             .help("Explain the current Japanese line's grammar with AI (G)")
-                        Button { model.translation == nil ? model.translateEpisode() : model.cancelTranslation() } label: {
-                            Label(model.translation == nil ? "Translate with AI" : "Cancel Translation",
-                                  systemImage: model.translation == nil ? "character.bubble" : "stop.circle")
-                        }
-                        .help("Translate this episode's Japanese subtitles into English with AI")
-                        .disabled(model.translation == nil && !model.canTranslate)
                         Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Text("JA") }
                             .help("Japanese subtitles (J)")
                         Toggle(isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 })) { Text("EN") }

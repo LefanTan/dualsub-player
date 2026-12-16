@@ -39,7 +39,7 @@ click-to-look-up words from a bundled JMdict dictionary.
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
   Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
   `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
-- **Translate with AI** (toolbar or Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
+- **Translate with AI** (Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
   with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
   video. That file becomes the default English track; the original English stays selectable. It follows the
   Japanese timing offset.

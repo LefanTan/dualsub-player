@@ -128,9 +128,9 @@ final class ClaudeClient: @unchecked Sendable {
     /// Sends one Messages request asking for JSON that matches `schema` and returns the decoded JSON object.
     /// `system` blocks are sent as given (put `cache_control` on the last stable one).
     func json(system: [[String: Any]], user: String, schema: [String: Any], maxTokens: Int = 16000,
-              effort: String = "medium") async throws -> (Any, Usage) {
+              effort: String = "medium", model: String? = nil) async throws -> (Any, Usage) {
         let body: [String: Any] = [
-            "model": Self.model,
+            "model": model ?? Self.model,
             "max_tokens": maxTokens,
             "fallbacks": "default",
             "system": system,

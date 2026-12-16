@@ -39,6 +39,7 @@ enum SelfTest {
                         log("after click: playing=\(m.isPlaying)")
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_AI"] == "1" { aiTests(out); return }
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_SELECT"] == "1" { selectTests(out); return }
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_VOCAB"] == "1" { vocabTests(out); return }
                         snapshot(out)
                         keyTests()
                     }
@@ -111,6 +112,39 @@ enum SelfTest {
         check("→ with selection", key(124, shift: false), expectDelta: 5)
         m.closeLookup()
         log(fails.isEmpty ? "ARROWS PASS: ←/→ seek ∓5 s with and without selection; ⇧←/→ extend selection" : "ARROWS FAIL: " + fails.joined(separator: "; "))
+    }
+
+    /// V opens Episode Vocab (cached or generated), example click seeks, V again closes.
+    static func vocabTests(_ out: String) {
+        let m = PlayerModel.shared
+        m.closeLookup()
+        _ = KeyHandler.handle(key("v", 9))
+        let t0 = Date()
+        func poll() {
+            let st = m.vocabState
+            if st?.loading == true, Date().timeIntervalSince(t0) < 170 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { poll() } }
+                return
+            }
+            log(String(format: "V +%.1fs → panel=%@ cached=%@ error=%@ words=%d playing=%@", Date().timeIntervalSince(t0),
+                       st == nil ? "closed" : "open", st?.fromCache == true ? "yes" : "no", st?.error ?? "-", st?.result?.words.count ?? 0,
+                       m.isPlaying ? "yes" : "no"))
+            for (i, w) in (st?.result?.words ?? []).enumerated() { log("  \(i + 1). \(w.word) (\(w.reading)) \(w.level) — \(w.meaning)") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                MainActor.assumeIsolated {
+                    snapshot(out)
+                    log("after V: playing=\(m.isPlaying)")
+                    if let e = st?.result?.words.first?.examples.first {
+                        m.jump(to: e)
+                        log(String(format: "jump to example %.2f → time %.2f (ja offset %d ms)", e.start, m.time, m.jaOffsetMs))
+                    }
+                    _ = KeyHandler.handle(key("v", 9))
+                    log("V again → panel \(m.vocabState == nil ? "closed" : "still open")")
+                    log("done")
+                }
+            }
+        }
+        poll()
     }
 
     static func aiTests(_ out: String) {

@@ -92,6 +92,11 @@ final class PlayerModel: ObservableObject {
     var explainPartial: [String: String] = [:]
     var prefetchKey: String?
     var translateTask: Task<Void, Never>?
+    // Episode vocab
+    @Published var vocabState: VocabState?
+    @Published var knownWords: Set<String> = EpisodeVocab.knownWords()
+    @AppStorage("prepareVocabNext") var prepareVocabNext = false { willSet { objectWillChange.send() } }
+    var vocabTask: Task<Void, Never>?
     private(set) var lastJaLine: String?
 
     private var timeObserver: Any?
@@ -178,6 +183,7 @@ final class PlayerModel: ObservableObject {
         errorMessage = nil
         closeLookup()
         closeExplain()
+        closeVocab()
         player.replaceCurrentItem(with: nil)
         tracks = [:]; sources = [.ja: .none, .en: .none]; embedded = []
         jaLine = nil; enLine = nil; time = 0; duration = 0
@@ -231,6 +237,7 @@ final class PlayerModel: ObservableObject {
                 if autoplay { self.player.play() }
                 // Warm the cache for the next episode in the background.
                 self.prepareNext(after: item)
+                self.prepareVocabForNext(after: item)
                 if self.autoAlign, self.savedOffsets(for: url) == nil { self.autoAlignJapanese(playable: playable, token: token) }
                 if self.autoTranslate, item.hasJA, !FileManager.default.fileExists(atPath: EpisodeTranslation.outputURL(for: url).path) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {

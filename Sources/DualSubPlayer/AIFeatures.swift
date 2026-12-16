@@ -227,6 +227,7 @@ extension PlayerModel {
 
     func explain(line: String) {
         if isPlaying { player.pause() }
+        if vocabState != nil { closeVocab() }
         let (key, user) = explainRequest(for: line)
         if let text = Self.cachedExplanation(key) {
             explainState = ExplainState(line: line, key: key, loading: false, text: text, fromCache: true)

@@ -20,16 +20,18 @@ enum AI {
     ///   - context: large stable context (e.g. the whole episode script); cached by the API backend.
     ///   - user: the request itself.
     static func json(instructions: String, context: String? = nil, user: String, schema: [String: Any],
-                     effort: String = "medium") async throws -> (Any, ClaudeClient.Usage) {
+                     effort: String = "medium", model: String = "opus", timeout: TimeInterval = 900) async throws -> (Any, ClaudeClient.Usage) {
         if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] == "1" { return MockAI.respond(user: user, schema: schema) }
         switch backend {
         case .claudeCode:
-            return try await ClaudeCodeCLI.shared.json(instructions: instructions, context: context, user: user, schema: schema, effort: effort)
+            return try await ClaudeCodeCLI.shared.json(instructions: instructions, context: context, user: user, schema: schema, effort: effort,
+                                                      model: model, timeout: timeout)
         case .api:
             var system: [[String: Any]] = [["type": "text", "text": instructions]]
             if let context { system.append(["type": "text", "text": context]) }
             system[system.count - 1]["cache_control"] = ["type": "ephemeral"]
-            return try await ClaudeClient.shared.json(system: system, user: user, schema: schema, effort: effort)
+            let id = ["sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"][model]
+            return try await ClaudeClient.shared.json(system: system, user: user, schema: schema, effort: effort, model: id)
         }
     }
 
@@ -162,11 +164,12 @@ final class ClaudeCodeCLI: @unchecked Sendable {
         return h.contains(flag)
     }
 
-    func json(instructions: String, context: String?, user: String, schema: [String: Any], effort: String) async throws -> (Any, ClaudeClient.Usage) {
+    func json(instructions: String, context: String?, user: String, schema: [String: Any], effort: String,
+              model: String = "opus", timeout: TimeInterval = 900) async throws -> (Any, ClaudeClient.Usage) {
         guard let exe = executable() else { throw CLIError.notInstalled }
         let schemaData = try JSONSerialization.data(withJSONObject: schema)
         let schemaString = String(decoding: schemaData, as: UTF8.self)
-        var args = ["-p", "--output-format", "json", "--model", "opus"]
+        var args = ["-p", "--output-format", "json", "--model", model]
         if supports("--tools", exe: exe) { args += ["--tools", ""] } else { args += ["--disallowedTools", "Bash,Edit,Write,Read,WebFetch,WebSearch,Glob,Grep,Task,NotebookEdit"] }
         if supports("--json-schema", exe: exe) { args += ["--json-schema", schemaString] }
         if supports("--no-session-persistence", exe: exe) { args.append("--no-session-persistence") }
@@ -182,7 +185,7 @@ final class ClaudeCodeCLI: @unchecked Sendable {
         if let context { prompt += context + "\n\n" }
         prompt += user
 
-        let result = try await runAsync(exe, args, stdin: prompt, timeout: 900)
+        let result = try await runAsync(exe, args, stdin: prompt, timeout: timeout)
         return try parse(result.out, stderr: result.err, status: result.status)
     }
 
@@ -472,6 +475,10 @@ enum MockAI {
     static func respond(user: String, schema: [String: Any]) -> (Any, ClaudeClient.Usage) {
         let usage = ClaudeClient.Usage(input: 1200, output: 300, cacheRead: 0, cacheWrite: 0)
         let props = schema["properties"] as? [String: Any] ?? [:]
+        if props["words"] != nil {
+            return (["words": (1...10).map { ["candidate": $0, "word": "", "reading": "", "meaning": "[mock] meaning \($0)",
+                                              "level": "N3", "note": "[mock] note", "examples": [Int]()] as [String: Any] }], usage)
+        }
         if props["translations"] != nil {
             // Echo one translation per "#<index>" in the request.
             let re = try! NSRegularExpression(pattern: "#(\\d+)\t")

@@ -28,6 +28,12 @@ click-to-look-up words from a bundled JMdict dictionary.
 
 ## AI translation and grammar
 
+- **Episode Vocab (V, or the 📖 あ button)** lists the 10 words most worth learning before you watch: the app
+  scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
+  marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
+  short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
+  Lists are saved per episode; *Regenerate*, copy or save as Markdown. Settings can prepare the next episode's
+  list in the background.
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
   translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
@@ -59,6 +65,7 @@ across both rows if needed (it's looked up when you let go); right-click either 
 | J / E | toggle Japanese / English |
 | F | fullscreen |
 | G | explain the current line (AI) |
+| V | episode vocab: the 10 words to learn before watching (AI) |
 | ⌘C | copy selection / current Japanese line |
 | [ / ] | Japanese timing −/+100 ms (Shift for English) |
 | Esc | close lookup |

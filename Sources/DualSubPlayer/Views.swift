@@ -19,6 +19,10 @@ struct ContentView: View {
                             .help("Copy the current subtitle line(s)")
                         Button { model.explainCurrentLine() } label: { Label("Explain", systemImage: "sparkles") }
                             .help("Explain the current Japanese line's grammar with AI (G)")
+                        Button { model.toggleVocab() } label: { Label("Episode Vocab", systemImage: "character.book.closed.ja") }
+                            .help(model.hasJapaneseSubs ? "Episode vocab: key words to learn before watching (V)"
+                                                        : "Episode vocab needs Japanese subtitles for this episode")
+                            .disabled(!model.hasJapaneseSubs)
                         Toggle(isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 })) { Text("JA") }
                             .help("Japanese subtitles (J)")
                         Toggle(isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 })) { Text("EN") }
@@ -28,9 +32,13 @@ struct ContentView: View {
                     }
                 }
                 .navigationTitle(model.current?.name ?? "DualSub Player")
-                .inspector(isPresented: Binding(get: { model.explainState != nil }, set: { if !$0 { model.closeExplain() } })) {
-                    ExplainPanel().environmentObject(model)
-                        .inspectorColumnWidth(min: 300, ideal: 380, max: 560)
+                .inspector(isPresented: Binding(get: { model.explainState != nil || model.vocabState != nil },
+                                                set: { if !$0 { model.closeExplain(); model.closeVocab() } })) {
+                    Group {
+                        if model.vocabState != nil { VocabPanel() } else { ExplainPanel() }
+                    }
+                    .environmentObject(model)
+                    .inspectorColumnWidth(min: 300, ideal: 400, max: 600)
                 }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
@@ -686,6 +694,124 @@ struct MarkdownExplanation: View {
     }
 }
 
+// MARK: - Episode vocab panel
+
+struct VocabPanel: View {
+    @EnvironmentObject var model: PlayerModel
+
+    var body: some View {
+        ScrollView {
+            if let st = model.vocabState {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Label("Episode Vocab", systemImage: "character.book.closed.ja").font(.headline)
+                        Spacer()
+                        if st.fromCache { Text("saved").font(.caption2).foregroundStyle(.secondary) }
+                        if st.result != nil {
+                            Button { model.copyVocab() } label: { Image(systemName: "doc.on.doc") }
+                                .buttonStyle(.borderless).help("Copy the list as Markdown")
+                            Button { model.exportVocab() } label: { Image(systemName: "square.and.arrow.down") }
+                                .buttonStyle(.borderless).help("Save the list as a Markdown file")
+                        }
+                        Button { model.openVocab(regenerate: true) } label: { Image(systemName: "arrow.clockwise") }
+                            .buttonStyle(.borderless).help("Regenerate (skips words you marked as known)").disabled(st.loading)
+                        Button { model.closeVocab() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                    }
+                    Text(model.current?.name ?? st.video.deletingPathExtension().lastPathComponent)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if st.loading {
+                        TimelineView(.periodic(from: st.started, by: 1)) { ctx in
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(st.phase).foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(Int(ctx.date.timeIntervalSince(st.started))) s").monospacedDigit().foregroundStyle(.tertiary)
+                            }
+                        }
+                        Text("Picking the 10 words that matter most for this episode. Usually 20–60 s; you can keep watching.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let err = st.error {
+                        Text(err).foregroundStyle(.red).textSelection(.enabled)
+                        Button("Try Again") { model.openVocab(regenerate: true) }
+                    }
+                    if let r = st.result {
+                        ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in
+                            VocabCard(index: i + 1, word: w)
+                        }
+                        Text("\(r.model) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+struct VocabCard: View {
+    @EnvironmentObject var model: PlayerModel
+    var index: Int
+    var word: VocabWord
+
+    var known: Bool { model.knownWords.contains(word.word) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 10) {
+                Text("\(index)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 0) {
+                    if !word.reading.isEmpty { Text(word.reading).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    Text(word.word).font(.system(size: 26, weight: .semibold))
+                }
+                if !word.level.isEmpty {
+                    Text(word.level).font(.caption.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                        .padding(.bottom, 5)
+                }
+                Spacer()
+                Text("×\(word.count)").font(.caption).foregroundStyle(.tertiary).padding(.bottom, 5)
+                    .help("Appears \(word.count) times in this episode")
+            }
+            Text(word.meaning).font(.system(size: 15, weight: .medium)).padding(.leading, 28)
+            if !word.note.isEmpty {
+                Text(word.note).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+            }
+            ForEach(word.examples, id: \.self) { e in
+                Button { model.jump(to: e) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(EpisodeVocab.timestamp(e.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.ja).font(.system(size: 14))
+                            if let en = e.en { Text(en).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Jump to \(EpisodeVocab.timestamp(e.start))")
+                .padding(.leading, 28)
+            }
+            HStack(spacing: 12) {
+                Button(known ? "Known ✓" : "I know this") { known ? model.unmarkKnown(word.word) : model.markKnown(word.word) }
+                    .help(known ? "Remove from your known words" : "Add to your known words; future lists skip it")
+                Button { model.lookup(phrase: word.word) } label: { Label("Dictionary", systemImage: "book") }
+                    .help("Look it up in the dictionary")
+            }
+            .controlSize(.small)
+            .padding(.leading, 28)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .opacity(known ? 0.5 : 1)
+        .textSelection(.enabled)
+    }
+}
+
 // MARK: - Settings window
 
 struct SettingsView: View {
@@ -730,6 +856,16 @@ struct SettingsView: View {
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
                 Text("Starts Explain in the background for the line on screen whenever playback pauses, so G opens instantly. Uses your plan for lines you may not open.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Prepare episode vocab for the next episode", isOn: Binding(get: { model.prepareVocabNext }, set: { model.prepareVocabNext = $0 }))
+                Text("When an episode starts, quietly builds the next episode's vocab list (V) so it opens instantly. Uses your plan once per episode.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Known words: \(model.knownWords.count)").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy List") { model.copyText(model.knownWords.sorted().joined(separator: "\n"), label: "known words") }
+                        .disabled(model.knownWords.isEmpty)
+                    Button("Clear") { model.knownWords = []; EpisodeVocab.setKnownWords([]) }.disabled(model.knownWords.isEmpty)
+                }
                 Toggle("Translate new episodes with AI automatically", isOn: Binding(get: { model.autoTranslate }, set: { model.autoTranslate = $0 }))
                 Text("Session usage: \(model.aiUsageTotal.summary)").font(.caption).foregroundStyle(.secondary)
                 if let s = model.lastTranslationSummary { Text(s).font(.caption).foregroundStyle(.secondary) }

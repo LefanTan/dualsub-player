@@ -52,6 +52,7 @@ struct DualSubPlayerApp: App {
                 Button("Re-detect Japanese Timing") { model.redetectOffset() }
                 Divider()
                 Button("Explain Current Line  (G)") { model.explainCurrentLine() }
+                Button("Episode Vocab  (V)") { model.toggleVocab() }
                 Button(model.translation == nil ? "Translate Episode with AI" : "Cancel AI Translation") {
                     model.translation == nil ? model.translateEpisode() : model.cancelTranslation()
                 }
@@ -137,6 +138,7 @@ enum KeyHandler {
         case "e": m.showEN.toggle(); m.flash(m.showEN ? "English on" : "English off")
         case "f": m.toggleFullScreen()
         case "g": m.explainState == nil ? m.explainCurrentLine() : m.closeExplain()
+        case "v": m.toggleVocab()
         case "[": m.adjustOffset(.ja, by: -100)
         case "]": m.adjustOffset(.ja, by: 100)
         case "{": m.adjustOffset(.en, by: -100)
@@ -248,6 +250,30 @@ enum CommandLineTool {
                         if printed.string.isEmpty { print(text) }
                         print("\n\(AI.explainModel) · \(timing.summary) · \(usage.summary)")
                     }
+                } catch { print("error: \(error.localizedDescription)") }
+                sem.signal()
+            }
+            sem.wait()
+            return true
+        case "--vocab":
+            // --vocab video.mkv [--fresh]: build (or show the cached) episode vocab list and print it.
+            let sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                let url = URL(fileURLWithPath: args[2])
+                if !args.contains("--fresh"), let r = EpisodeVocab.cached(url) {
+                    print("(cached)\n" + EpisodeVocab.markdown(r)); sem.signal(); return
+                }
+                let t0 = Date()
+                let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
+                print("subtitles: \(ja.count) Japanese, \(en?.count ?? 0) English cues (\(String(format: "%.1f", Date().timeIntervalSince(t0)))s)")
+                let t1 = Date()
+                let cands = EpisodeVocab.candidates(ja: ja, known: EpisodeVocab.knownWords())
+                print(String(format: "candidates (%.2fs): ", Date().timeIntervalSince(t1)) + cands.prefix(40).map { "\($0.headword)×\($0.count)" }.joined(separator: " "))
+                do {
+                    let r = try await EpisodeVocab.run(video: url, ja: ja, en: en, known: EpisodeVocab.knownWords()) { print($0) }
+                    EpisodeVocab.save(r, for: url)
+                    print(EpisodeVocab.markdown(r))
+                    print(String(format: "%d words · %d candidates · %.1fs · %@ · %@", r.words.count, r.candidates, r.seconds, r.model, r.usage))
                 } catch { print("error: \(error.localizedDescription)") }
                 sem.signal()
             }

@@ -97,6 +97,7 @@ final class PlayerModel: ObservableObject {
     @Published var knownWords: Set<String> = EpisodeVocab.knownWords()
     @AppStorage("prepareVocabNext") var prepareVocabNext = false { willSet { objectWillChange.send() } }
     var vocabTask: Task<Void, Never>?
+    var originalClipToken: UUID?
     private(set) var lastJaLine: String?
 
     private var timeObserver: Any?
@@ -114,6 +115,7 @@ final class PlayerModel: ObservableObject {
             let wasPlaying = self.isPlaying
             self.isPlaying = s != .paused
             if wasPlaying && !self.isPlaying { self.didPause() }
+            if !wasPlaying && self.isPlaying && !self.lookupOnHover && self.lookupOpen { self.closeLookup() }   // resuming dismisses the lookup card
         }.store(in: &cancellables)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime).receive(on: RunLoop.main).sink { [weak self] n in
             guard let self, (n.object as? AVPlayerItem) === self.player.currentItem else { return }
@@ -371,6 +373,7 @@ final class PlayerModel: ObservableObject {
 
     func togglePlay() {
         guard player.currentItem != nil else { return }
+        originalClipToken = nil
         if isPlaying { player.pause() } else { closeLookup(); player.play() }
     }
 
@@ -515,6 +518,8 @@ final class PlayerModel: ObservableObject {
         if !exact.isEmpty { results = exact; return }
         results = JMDict.shared.scan(phrase).1
     }
+
+    var lookupOpen: Bool { selection != nil || !results.isEmpty || !lookupQuery.isEmpty }
 
     func closeLookup() {
         selection = nil

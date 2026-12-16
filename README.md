@@ -28,6 +28,11 @@ click-to-look-up words from a bundled JMdict dictionary.
 
 ## AI translation and grammar
 
+- **Pronunciation:** 🔊 buttons on dictionary entries, Explain (the line and each bold word) and Vocab cards
+  speak with the best installed Japanese voice (reading in kana, so kanji aren't misread); right-click for slow.
+  Explain's *Play original* replays the line's audio from the episode and returns to where you were.
+  Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
+- **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
 - **Episode Vocab (V, or the 📖 あ button)** lists the 10 words most worth learning before you watch: the app
   scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
@@ -66,6 +71,8 @@ across both rows if needed (it's looked up when you let go); right-click either 
 | F | fullscreen |
 | G | explain the current line (AI) |
 | V | episode vocab: the 10 words to learn before watching (AI) |
+| P | hear the pronunciation of the lookup word / Explain line / current line |
+| Esc | close the lookup card, else the Vocab / Explain panel |
 | ⌘C | copy selection / current Japanese line |
 | [ / ] | Japanese timing −/+100 ms (Shift for English) |
 | Esc | close lookup |

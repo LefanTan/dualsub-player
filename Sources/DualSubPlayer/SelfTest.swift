@@ -55,6 +55,8 @@ enum SelfTest {
 
     static func keyTests() {
         let m = PlayerModel.shared
+        dismissRegression()
+        speechRegression()
         m.closeLookup()
         let t0 = m.time
         _ = KeyHandler.handle(key("d", 2)); let t1 = m.time
@@ -74,7 +76,18 @@ enum SelfTest {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             MainActor.assumeIsolated {
                 log("J toggled showJA→\(ja), E toggled showEN→\(en); space: playing \(wasPlaying)→\(m.isPlaying)")
-                log("done")
+                guard let line = m.tracks[.ja]?.cues.first(where: { $0.start > m.time + 5 })?.text, let c = m.cue(for: line) else { log("done"); return }
+                let back = m.time
+                m.playOriginal(line: line)
+                let mid = m.time
+                DispatchQueue.main.asyncAfter(deadline: .now() + (c.end - c.start) + 1.0) {
+                    MainActor.assumeIsolated {
+                        let ok = abs(m.time - back) < 0.3 && !m.isPlaying && mid > back
+                        log(String(format: "PLAY ORIGINAL %@: from %.2f jumped to %.2f (cue %.2f–%.2f), back at %.2f playing=%@", ok ? "PASS" : "FAIL",
+                                   back, mid, c.start, c.end, m.time, m.isPlaying ? "yes" : "no"))
+                        log("done")
+                    }
+                }
             }
         }
     }
@@ -87,6 +100,84 @@ enum SelfTest {
 
     /// Regression: plain ←/→ must always seek ∓5 s, with or without a subtitle selection;
     /// ⇧←/→ extends a selection only when one exists (else it seeks too).
+    /// Regression: the lookup card closes on a click outside it (not on clicks in the card or the
+    /// Japanese line), on Esc even while its search box has focus, and when playback resumes.
+    static func dismissRegression() {
+        let m = PlayerModel.shared
+        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }), let content = w.contentView else {
+            log("DISMISS SKIP: no window"); return
+        }
+        func openCard() -> Bool {
+            guard let ja = m.jaLine, !ja.isEmpty else { return false }
+            m.select(line: ja, lineIndex: 0, start: 0, length: 1)
+            content.layoutSubtreeIfNeeded()
+            return m.lookupOpen
+        }
+        func click(_ p: CGPoint) -> NSEvent {   // p in SwiftUI global (top-left) coordinates
+            NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: p.x, y: content.bounds.height - p.y), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        var fails: [String] = []
+        guard openCard() else { log("DISMISS SKIP: no Japanese line on screen"); return }
+        // Let SwiftUI lay out the card and report its frame.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        guard let card = OutsideClick.cardFrame, let line = OutsideClick.lineFrame else { log("DISMISS FAIL: card/line frame not reported"); return }
+        OutsideClick.handle(click(CGPoint(x: card.midX, y: card.midY)))
+        if !m.lookupOpen { fails.append("click inside card closed it") }
+        OutsideClick.handle(click(CGPoint(x: line.midX, y: line.midY)))
+        if !m.lookupOpen { fails.append("click on Japanese line closed it") }
+        let video = CGPoint(x: card.minX > 120 ? 60 : content.bounds.width - 60, y: content.bounds.height * 0.3)
+        let wasPlaying = m.isPlaying
+        OutsideClick.handle(click(video))
+        if m.lookupOpen { fails.append("click on video left it open") }
+        if m.isPlaying != wasPlaying { fails.append("click on video toggled playback") }
+        // Esc with the card's search field focused.
+        _ = openCard()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        func findField(_ v: NSView) -> NSTextField? {
+            if let f = v as? NSTextField, f.isEditable, f.placeholderString == "Look up…" { return f }
+            for s in v.subviews { if let f = findField(s) { return f } }
+            return nil
+        }
+        if let f = findField(content) { w.makeFirstResponder(f) } else { fails.append("search field not found") }
+        let focused = (w.firstResponder as? NSTextView)?.isEditable == true
+        let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                                   characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        _ = KeyHandler.handle(esc)
+        if m.lookupOpen { fails.append("Esc with search field focused (\(focused)) left it open") }
+        // Resuming playback.
+        _ = openCard()
+        m.player.play()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        if m.lookupOpen { fails.append("resuming playback left it open") }
+        log(fails.isEmpty ? "DISMISS PASS: outside click, Esc (search focused=\(focused)) and resume close the lookup; card and line clicks keep it"
+                          : "DISMISS FAIL: " + fails.joined(separator: "; "))
+    }
+
+    /// P speaks the lookup word (its kana reading) with a ja-JP voice; Explain bullets yield word + reading.
+    static func speechRegression() {
+        let m = PlayerModel.shared
+        var fails: [String] = []
+        m.closeLookup()
+        m.lookup(phrase: "食べられなかった")
+        _ = KeyHandler.handle(key("p", 35))
+        Speech.shared.stop()
+        let l = Speech.shared.last
+        if l?.text != "たべる" { fails.append("P on lookup spoke \(l?.text ?? "nothing") (want たべる)") }
+        if l?.language != "ja-JP" { fails.append("voice language \(l?.language ?? "-")") }
+        m.closeLookup()
+        if let ja = m.jaLine {
+            Speech.shared.speak(ja); Speech.shared.stop()
+            if Speech.shared.last?.text.contains(where: EpisodeVocab.isJapanese) != true { fails.append("line speech text not Japanese") }
+        }
+        let head = MarkdownExplanation.japaneseHead("**ひき肉** (ひきにく) — ground meat")
+        if head?.0 != "ひき肉" || head?.1 != "ひきにく" { fails.append("japaneseHead parse \(String(describing: head))") }
+        if MarkdownExplanation.japaneseHead("**Translation:** hi") != nil { fails.append("japaneseHead matched English") }
+        log("voice: \(Speech.voiceDescription) [\(Speech.shared.last?.voice ?? "-")]")
+        log(fails.isEmpty ? "SPEECH PASS: P speaks lookup reading たべる with ja-JP voice; lines and Explain bullets speakable" : "SPEECH FAIL: " + fails.joined(separator: "; "))
+    }
+
     static func arrowRegression() {
         let m = PlayerModel.shared
         var fails: [String] = []

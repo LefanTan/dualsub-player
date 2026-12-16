@@ -65,6 +65,7 @@ struct DualSubPlayerApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
+    private var clickMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -73,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated { KeyHandler.handle(event) }
             return handled ? nil : event
+        }
+        // A click anywhere outside the lookup card (and outside the Japanese line, where it picks another word) closes it.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated { OutsideClick.handle(event) }
+            return event
         }
         // Test hook: DUALSUB_OPEN=<folder or video> opens it at launch.
         if let path = ProcessInfo.processInfo.environment["DUALSUB_OPEN"] {
@@ -96,6 +102,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Where the lookup card and the Japanese subtitle line are, in SwiftUI global (top-left) coordinates.
+@MainActor
+enum OutsideClick {
+    static var cardFrame: CGRect?
+    static var lineFrame: CGRect?
+
+    /// Closes the lookup card for a click outside it in the player window. Returns true if it closed it.
+    @discardableResult
+    static func handle(_ event: NSEvent) -> Bool {
+        let m = PlayerModel.shared
+        guard m.lookupOpen, let w = event.window, let content = w.contentView,
+              !(w is NSPanel), !w.className.contains("Popover") else { return false }
+        let p = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
+        if cardFrame?.contains(p) == true || lineFrame?.contains(p) == true { return false }
+        m.closeLookup()
+        if let fr = w.firstResponder as? NSTextView, fr.isFieldEditor { w.makeFirstResponder(nil) }
+        return true
+    }
+}
+
 @MainActor
 enum KeyHandler {
     static func handle(_ event: NSEvent) -> Bool {
@@ -109,9 +135,16 @@ enum KeyHandler {
             return PlayerModel.shared.copyForCommandC()
         }
         if !flags.isEmpty { return false }
+        let m = PlayerModel.shared
+        // Esc closes the lookup card (even while its search box is focused), else the Vocab or Explain panel.
+        if event.keyCode == 53 {
+            if m.lookupOpen { m.closeLookup(); event.window?.makeFirstResponder(nil); return true }
+            if m.vocabState != nil { m.closeVocab(); return true }
+            if m.explainState != nil { m.closeExplain(); return true }
+            return false
+        }
         // Let text fields (lookup box, popover fields) receive typing.
         if let tv = event.window?.firstResponder as? NSTextView, tv.isEditable { return false }
-        let m = PlayerModel.shared
         switch event.keyCode {
         case 49: m.togglePlay(); return true            // space
         case 123, 124:                                   // ← / →
@@ -122,7 +155,6 @@ enum KeyHandler {
             if event.modifierFlags.contains(.shift), m.selection != nil { m.extendSelection(by: dir) }
             else { m.seek(by: Double(5 * dir)) }
             return true
-        case 53: if m.selection != nil || !m.results.isEmpty { m.closeLookup(); return true }; return false // esc
         default: break
         }
         let chars = event.characters ?? ""
@@ -139,6 +171,7 @@ enum KeyHandler {
         case "f": m.toggleFullScreen()
         case "g": m.explainState == nil ? m.explainCurrentLine() : m.closeExplain()
         case "v": m.toggleVocab()
+        case "p": m.speakCurrent()
         case "[": m.adjustOffset(.ja, by: -100)
         case "]": m.adjustOffset(.ja, by: 100)
         case "{": m.adjustOffset(.en, by: -100)

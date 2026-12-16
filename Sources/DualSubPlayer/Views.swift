@@ -242,6 +242,8 @@ struct SubtitleOverlay: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 8)
                         LookupCard().frame(width: width).fixedSize(horizontal: false, vertical: true)
+                            .reportGlobalFrame { OutsideClick.cardFrame = $0 }
+                            .onDisappear { OutsideClick.cardFrame = nil }
                     }
                     .frame(width: width, height: h, alignment: .bottom)
                     .position(x: x + width / 2, y: h / 2)
@@ -252,6 +254,16 @@ struct SubtitleOverlay: View {
 
     func scaled(_ base: Double, _ size: CGSize) -> CGFloat {
         CGFloat(base) * max(0.6, min(2.0, size.width / 960))
+    }
+}
+
+extension View {
+    /// Calls `update` with this view's frame in SwiftUI global coordinates whenever it changes.
+    func reportGlobalFrame(_ update: @escaping (CGRect) -> Void) -> some View {
+        background(GeometryReader { g in
+            let f = g.frame(in: .global)
+            Color.clear.onAppear { update(f) }.onChange(of: f) { _, n in update(n) }
+        })
     }
 }
 
@@ -294,6 +306,8 @@ struct JapaneseLine: View {
         .onPreferenceChange(CharFramesKey.self) { frames = $0; JapaneseLine.debugFrames = $0 }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
+        .reportGlobalFrame { OutsideClick.lineFrame = $0 }
+        .onDisappear { OutsideClick.lineFrame = nil }
         .contentShape(Rectangle())
         // One gesture for the whole cue: click = word, double-click = exact word, triple-click = whole
         // subtitle, shift-click = extend, drag = any range (also across rows and wrapped lines).
@@ -522,6 +536,7 @@ struct EntryView: View {
                     }
                     Text(result.headword).font(.system(size: 22, weight: .semibold))
                 }
+                SpeakButton(text: result.headword, reading: result.reading, size: 14)
                 if result.entry.common {
                     Text("common").font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Capsule().fill(Color.green.opacity(0.7))).foregroundStyle(.white)
@@ -627,6 +642,13 @@ struct ExplainPanel: View {
                         Button { model.closeExplain() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
                     }
                     Text(st.line).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                    HStack(spacing: 14) {
+                        SpeakButton(text: st.line, size: 15)
+                        Button { model.playOriginal(line: st.line) } label: { Label("Play original", systemImage: "play.circle") }
+                            .buttonStyle(.borderless)
+                            .help("Replay this line's audio from the episode, then return here")
+                            .disabled(model.cue(for: st.line) == nil)
+                    }
                     if !st.text.isEmpty { MarkdownExplanation(text: st.text) }
                     if st.loading {
                         HStack(spacing: 6) {
@@ -670,15 +692,33 @@ struct MarkdownExplanation: View {
             Text(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces).uppercased())
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 8)
         } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+            let body = String(line.dropFirst(2))
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("•").foregroundStyle(.secondary)
-                Text(Self.inline(String(line.dropFirst(2)), accent: true))
+                Text(Self.inline(body, accent: true))
+                if let (word, reading) = Self.japaneseHead(body) {
+                    Spacer(minLength: 0)
+                    SpeakButton(text: word, reading: reading, size: 12)
+                }
             }
         } else if line.hasPrefix("**Translation:**") {
             Text(Self.inline(line, accent: false)).font(.title3)
         } else {
             Text(Self.inline(line, accent: false))
         }
+    }
+
+    /// "**食べる** (たべる) — …" → ("食べる", "たべる"); nil when the bold text has no Japanese.
+    static func japaneseHead(_ s: String) -> (String, String?)? {
+        guard let m = s.range(of: "^\\*\\*([^*]+)\\*\\*", options: .regularExpression) else { return nil }
+        let word = String(s[m]).replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+        guard word.contains(where: EpisodeVocab.isJapanese) else { return nil }
+        var reading: String?
+        let rest = s[m.upperBound...]
+        if let r = rest.range(of: "^\\s*[（(]([ぁ-ゖァ-ヺー・\\s]+)[）)]", options: .regularExpression) {
+            reading = String(rest[r]).trimmingCharacters(in: CharacterSet(charactersIn: " （）()"))
+        }
+        return (word, reading)
     }
 
     /// Inline Markdown (**bold**, *italic*, `code`); bold Japanese forms are shown in orange.
@@ -765,6 +805,7 @@ struct VocabCard: View {
                     if !word.reading.isEmpty { Text(word.reading).font(.system(size: 12)).foregroundStyle(.secondary) }
                     Text(word.word).font(.system(size: 26, weight: .semibold))
                 }
+                SpeakButton(text: word.word, reading: word.reading.isEmpty ? nil : word.reading, size: 15).padding(.bottom, 5)
                 if !word.level.isEmpty {
                     Text(word.level).font(.caption.weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -856,6 +897,19 @@ struct SettingsView: View {
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
                 Text("Starts Explain in the background for the line on screen whenever playback pauses, so G opens instantly. Uses your plan for lines you may not open.")
                     .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Pronunciation voice: \(Speech.voiceDescription)").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }
+                }
+                Toggle("Speak slowly", isOn: Binding(get: { Speech.slow }, set: { Speech.slow = $0; model.objectWillChange.send() }))
+                if !Speech.hasGoodVoice {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Only a basic Japanese voice is installed. For much more natural speech, download an Enhanced or Premium Japanese voice (e.g. Kyoko or Otoya) in System Settings ▸ Accessibility ▸ Spoken Content ▸ System voice ▸ Manage Voices.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Open…") { Speech.openVoiceSettings() }
+                    }
+                }
                 Toggle("Prepare episode vocab for the next episode", isOn: Binding(get: { model.prepareVocabNext }, set: { model.prepareVocabNext = $0 }))
                 Text("When an episode starts, quietly builds the next episode's vocab list (V) so it opens instantly. Uses your plan once per episode.")
                     .font(.caption).foregroundStyle(.secondary)

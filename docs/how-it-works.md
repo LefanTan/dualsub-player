@@ -34,7 +34,7 @@ Technical notes moved from the README. Everything here describes the current cod
   scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
   short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
-  Lists are saved per episode; *Regenerate*, copy or save as Markdown. Settings can prepare the next episode's
+  Lists are saved per episode; *Regenerate* redoes one (the `--vocab` command line prints one as Markdown). Settings can prepare the next episode's
   list in the background.
   *Grammar* lists the 6–8 grammar points that matter most for the episode's dialogue (casual contractions, rough /
   childish / dialect speech, conditionals, passive…) with meaning, register, how it's formed and 2–3 real lines with

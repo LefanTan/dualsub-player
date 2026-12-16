@@ -98,6 +98,7 @@ enum EpisodeVocab {
         return try? dec.decode(VocabResult.self, from: d)
     }
     static func save(_ r: VocabResult, for video: URL) {
+        if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] == "1" { return }   // never cache mock answers
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         if let d = try? enc.encode(r) { AICache.save("vocab", cacheKey(video), d) }
     }
@@ -439,7 +440,7 @@ extension PlayerModel {
         r.grammarUsage = st.grammarUsage ?? r.grammarUsage
         r.grammarModel = st.grammarModel ?? r.grammarModel
         vocabState?.result = r
-        if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] != "1" { EpisodeVocab.save(r, for: st.video) }
+        EpisodeVocab.save(r, for: st.video)
     }
 
     func closeVocab() {
@@ -467,23 +468,6 @@ extension PlayerModel {
 
     func jump(to example: VocabExample) {
         seek(to: max(0, example.start + Double(jaOffsetMs) / 1000 - 0.3))
-    }
-
-    func copyVocab() {
-        guard let r = vocabState?.result else { return }
-        copyText(EpisodeVocab.markdown(r), label: "vocab list")
-    }
-
-    func exportVocab() {
-        guard let r = vocabState?.result else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = r.title + " vocab.md"
-        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
-        panel.directoryURL = URL(fileURLWithPath: r.video).deletingLastPathComponent()
-        if panel.runModal() == .OK, let url = panel.url {
-            do { try EpisodeVocab.markdown(r).write(to: url, atomically: true, encoding: .utf8); flash("Saved \(url.lastPathComponent)") }
-            catch { flash("Couldn't save: \(error.localizedDescription)") }
-        }
     }
 
     /// Settings → "Prepare vocab for the next episode": builds it quietly in the background.

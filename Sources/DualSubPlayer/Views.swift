@@ -797,12 +797,6 @@ struct VocabPanel: View {
                         Label("Episode Prep", systemImage: "character.book.closed.ja").font(.headline).lineLimit(1).fixedSize()
                         Spacer()
                         PrepModelMenu(busy: st.loading || st.grammarLoading)
-                        if st.result != nil {
-                            Button { model.copyVocab() } label: { Image(systemName: "doc.on.doc") }
-                                .buttonStyle(.borderless).help("Copy vocab and grammar as Markdown")
-                            Button { model.exportVocab() } label: { Image(systemName: "square.and.arrow.down") }
-                                .buttonStyle(.borderless).help("Save vocab and grammar as a Markdown file")
-                        }
                         Button { model.openVocab(regenerate: true) } label: { Image(systemName: "arrow.clockwise") }
                             .buttonStyle(.borderless).help("Regenerate vocab and grammar (skips what you marked as known)")
                             .disabled(st.loading || st.grammarLoading)

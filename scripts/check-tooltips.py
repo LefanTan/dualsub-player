@@ -2,7 +2,7 @@
 """Fails if a SwiftUI control in Sources/ has no .help("…") tooltip.
 
 A control (Button, Toggle, Picker, Slider, SpeakButton) counts as covered when `.help(` appears before the
-next control starts (or within 16 lines). Menu items (the menu bar in App.swift and .contextMenu blocks) are
+next control starts (or within 16 lines). Menu items (the menu bar in App.swift, Menu { } and .contextMenu blocks) are
 skipped: menus show their titles, not tooltips.
 Run: python3 scripts/check-tooltips.py
 """
@@ -19,11 +19,12 @@ for f in sorted(root.glob("*.swift")):
     depth = 0
     for i, line in enumerate(lines):
         code = line.split("//")[0]
-        if menu_depth is None and ".contextMenu" in code:
+        is_menu = ".contextMenu" in code or re.search(r'(?<![\w.])Menu\s*\{', code)
+        if menu_depth is None and is_menu:
             menu_depth = depth
         depth += code.count("{") - code.count("}")
         if menu_depth is not None:
-            if depth <= menu_depth and i > 0 and ".contextMenu" not in code:
+            if depth <= menu_depth and i > 0 and not is_menu:
                 menu_depth = None
             else:
                 continue

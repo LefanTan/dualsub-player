@@ -41,6 +41,7 @@ struct VocabResult: Codable, Equatable {
     var grammar: [GrammarPoint]?
     var grammarSeconds: Double?
     var grammarUsage: String?
+    var grammarModel: String?
 }
 
 enum PrepTab: String { case vocab, grammar }
@@ -59,11 +60,12 @@ struct VocabState: Equatable {
     var grammarError: String?
     var grammarSeconds: Double?
     var grammarUsage: String?
+    var grammarModel: String?
     var tab: PrepTab = .vocab
 }
 
 enum EpisodeVocab {
-    static let model = "sonnet"
+    static var model: String { AI.prepModel }
     static let timeout: TimeInterval = 150
     static let version = "vocab-v1"
 
@@ -253,7 +255,7 @@ enum EpisodeVocab {
         return best?.1.text.replacingOccurrences(of: "\n", with: " ")
     }
 
-    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>,
+    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel,
                     phase: @escaping @Sendable (String) -> Void) async throws -> VocabResult {
         let t0 = Date()
         let title = video.deletingPathExtension().lastPathComponent
@@ -352,7 +354,8 @@ extension PlayerModel {
         let tab = vocabState?.tab ?? .vocab
         if !regenerate, let r = EpisodeVocab.cached(url) {
             vocabState = VocabState(video: url, loading: false, result: r, fromCache: true, grammar: r.grammar,
-                                    grammarSeconds: r.grammarSeconds, grammarUsage: r.grammarUsage)
+                                    grammarSeconds: r.grammarSeconds, grammarUsage: r.grammarUsage,
+                                    grammarModel: r.grammarModel ?? (r.grammar == nil ? nil : r.model))
             vocabState?.tab = tab
             if r.grammar == nil { startGrammar(url: url, ja: ja, en: en) }   // upgrade a vocab-only list
             return
@@ -405,6 +408,7 @@ extension PlayerModel {
                 vocabState?.grammar = g.points
                 vocabState?.grammarSeconds = g.seconds
                 vocabState?.grammarUsage = g.usage
+                vocabState?.grammarModel = g.model
                 savePrep()
             } catch is CancellationError {
             } catch {
@@ -421,6 +425,7 @@ extension PlayerModel {
         r.grammar = st.grammar ?? r.grammar
         r.grammarSeconds = st.grammarSeconds ?? r.grammarSeconds
         r.grammarUsage = st.grammarUsage ?? r.grammarUsage
+        r.grammarModel = st.grammarModel ?? r.grammarModel
         vocabState?.result = r
         if ProcessInfo.processInfo.environment["DUALSUB_AI_MOCK"] != "1" { EpisodeVocab.save(r, for: st.video) }
     }
@@ -481,7 +486,7 @@ extension PlayerModel {
             do {
                 async let g = try? EpisodeGrammar.run(video: next, ja: ja, en: en, known: knownG)
                 var r = try await EpisodeVocab.run(video: next, ja: ja, en: en, known: known) { _ in }
-                if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage }
+                if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage; r.grammarModel = g.model }
                 EpisodeVocab.save(r, for: next)
                 NSLog("DualSub vocab: prepared next episode (%.1fs)", r.seconds)
             } catch { NSLog("DualSub vocab (next episode) error: %@", error.localizedDescription) }

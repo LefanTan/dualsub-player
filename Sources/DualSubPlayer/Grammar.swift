@@ -17,7 +17,7 @@ struct GrammarPoint: Codable, Equatable, Identifiable {
 }
 
 enum EpisodeGrammar {
-    static let model = EpisodeVocab.model
+    static var model: String { AI.prepModel }
 
     /// (label, regex) hints for the pre-scan; counts only guide Claude, which reads the whole script.
     static let patterns: [(String, String)] = [
@@ -136,7 +136,7 @@ enum EpisodeGrammar {
     static func knownGrammar() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: "knownGrammar") ?? []) }
     static func setKnownGrammar(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: "knownGrammar") }
 
-    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>) async throws -> (points: [GrammarPoint], seconds: Double, usage: String) {
+    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String) {
         let t0 = Date()
         guard !ja.isEmpty else { throw EpisodeVocab.Failure(message: "This episode has no Japanese subtitles.") }
         let title = video.deletingPathExtension().lastPathComponent
@@ -177,6 +177,6 @@ enum EpisodeGrammar {
             if points.count == 8 { break }
         }
         guard !points.isEmpty else { throw EpisodeVocab.Failure(message: "Claude didn't return usable grammar points. Try again.") }
-        return (points, Date().timeIntervalSince(t0), usage.summary)
+        return (points, Date().timeIntervalSince(t0), usage.summary, model)
     }
 }

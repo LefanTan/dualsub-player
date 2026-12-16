@@ -748,6 +748,27 @@ struct MarkdownExplanation: View {
 
 // MARK: - Episode vocab panel
 
+/// Episode Prep's model menu: shows the current model, switches it, and regenerates with it.
+struct PrepModelMenu: View {
+    @EnvironmentObject var model: PlayerModel
+    var busy: Bool
+
+    var body: some View {
+        Menu {
+            Picker("Model for Episode Prep", selection: Binding(get: { AI.prepModel }, set: { AI.prepModel = $0; model.objectWillChange.send() })) {
+                ForEach(AI.models, id: \.id) { Text("\($0.label) — \($0.note)").tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Regenerate with \(AI.label(AI.prepModel))") { model.openVocab(regenerate: true) }.disabled(busy)
+        } label: {
+            Text(AI.label(AI.prepModel)).font(.caption)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Model for new Episode Prep lists: \(AI.label(AI.prepModel)). Click to change it or regenerate with it")
+    }
+}
+
 struct VocabPanel: View {
     @EnvironmentObject var model: PlayerModel
 
@@ -756,9 +777,9 @@ struct VocabPanel: View {
             if let st = model.vocabState {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Label("Episode Prep", systemImage: "character.book.closed.ja").font(.headline)
+                        Label("Episode Prep", systemImage: "character.book.closed.ja").font(.headline).lineLimit(1).fixedSize()
                         Spacer()
-                        if st.fromCache { Text("saved").font(.caption2).foregroundStyle(.secondary) }
+                        PrepModelMenu(busy: st.loading || st.grammarLoading)
                         if st.result != nil {
                             Button { model.copyVocab() } label: { Image(systemName: "doc.on.doc") }
                                 .buttonStyle(.borderless).help("Copy vocab and grammar as Markdown")
@@ -808,14 +829,14 @@ struct VocabPanel: View {
         }
         if let r = st.result {
             ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in VocabCard(index: i + 1, word: w) }
-            Text("\(r.model) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
+            Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(r.model)) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
     }
 
     @ViewBuilder func grammar(_ st: VocabState) -> some View {
         if st.grammarLoading {
-            loading(since: st.grammarStarted, "Asking Claude (\(EpisodeGrammar.model)) for the episode's key grammar…",
+            loading(since: st.grammarStarted, "Asking Claude (\(AI.label(EpisodeGrammar.model))) for the episode's key grammar…",
                     "Picking the 6–8 grammar points that matter most for following this episode's dialogue.")
         }
         if let err = st.grammarError {
@@ -825,7 +846,7 @@ struct VocabPanel: View {
         if let g = st.grammar {
             ForEach(Array(g.enumerated()), id: \.offset) { i, p in GrammarCard(index: i + 1, point: p) }
             if let sec = st.grammarSeconds {
-                Text("\(EpisodeGrammar.model) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
+                Text("made with \(AI.label(st.grammarModel ?? st.result?.model ?? EpisodeGrammar.model)) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
             }
         }
     }
@@ -1033,11 +1054,15 @@ struct SettingsView: View {
                     Button("Check") { check() }.help("Test the AI connection")
                 }
                 Picker("Explain with", selection: Binding(get: { AI.explainModel }, set: { UserDefaults.standard.set($0, forKey: "explainModel"); model.objectWillChange.send() })) {
-                    Text("Sonnet (fast, recommended)").tag("sonnet")
-                    Text("Haiku (fastest, less precise)").tag("haiku")
-                    Text("Opus (slowest, most detailed)").tag("opus")
+                    ForEach(AI.models, id: \.id) { Text("\($0.label) (\($0.note))").tag($0.id) }
                 }
                 .help("Which Claude model Explain (G) uses")
+                Picker("Episode Prep with", selection: Binding(get: { AI.prepModel }, set: { AI.prepModel = $0; model.objectWillChange.send() })) {
+                    ForEach(AI.models, id: \.id) { Text("\($0.label) (\($0.note))").tag($0.id) }
+                }
+                .help("Which Claude model builds Episode Prep's vocab and grammar lists (V)")
+                Text("Sonnet takes about 10–20 s per list; Opus picks more carefully but can take a minute or more; Haiku is quickest. Saved lists keep the model that made them; use Regenerate in Episode Prep to redo one.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
                     .help("Start Explain in the background when playback pauses")
                 Text("Starts Explain in the background for the line on screen whenever playback pauses, so G opens instantly. Uses your plan for lines you may not open.")

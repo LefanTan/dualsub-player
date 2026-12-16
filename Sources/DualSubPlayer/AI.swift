@@ -30,13 +30,30 @@ enum AI {
             var system: [[String: Any]] = [["type": "text", "text": instructions]]
             if let context { system.append(["type": "text", "text": context]) }
             system[system.count - 1]["cache_control"] = ["type": "ephemeral"]
-            let id = ["sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"][model]
-            return try await ClaudeClient.shared.json(system: system, user: user, schema: schema, effort: effort, model: id)
+            return try await ClaudeClient.shared.json(system: system, user: user, schema: schema, effort: effort, model: apiModel(model))
         }
     }
 
     /// Model used for Explain ("sonnet" by default: first words in ~2 s; "opus" is slower but deeper).
     static var explainModel: String { UserDefaults.standard.string(forKey: "explainModel") ?? "sonnet" }
+    /// Model used for Episode Prep (vocab and grammar lists).
+    static var prepModel: String {
+        get { UserDefaults.standard.string(forKey: "prepModel") ?? "sonnet" }
+        set { UserDefaults.standard.set(newValue, forKey: "prepModel") }
+    }
+
+    /// The models users can pick: short name (Claude Code `--model`), label, and the speed / quality trade-off.
+    static let models: [(id: String, label: String, note: String)] = [
+        ("sonnet", "Sonnet", "fast, recommended"),
+        ("opus", "Opus", "slowest, most thorough"),
+        ("haiku", "Haiku", "fastest, less precise"),
+    ]
+    static func label(_ model: String) -> String { models.first { $0.id == model }?.label ?? model.capitalized }
+
+    /// API model ID for a short name.
+    static func apiModel(_ model: String) -> String {
+        ["opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"][model] ?? model
+    }
 
     /// Streams a plain-text (Markdown) answer. `onText` gets the whole text so far.
     static func streamText(instructions: String, user: String, model: String, effort: String = "low", timeout: TimeInterval = 90,
@@ -51,8 +68,7 @@ enum AI {
         case .claudeCode:
             return try await ClaudeCodeCLI.shared.stream(system: instructions, user: user, model: model, effort: effort, timeout: timeout, onText: onText)
         case .api:
-            let id = ["opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"][model] ?? "claude-sonnet-5-5"
-            let (text, usage) = try await ClaudeClient.shared.text(system: instructions, user: user, model: id, effort: effort)
+            let (text, usage) = try await ClaudeClient.shared.text(system: instructions, user: user, model: apiModel(model), effort: effort)
             onText(text)
             let dt = Date().timeIntervalSince(t0)
             return (text, usage, AITiming(firstText: dt, total: dt))

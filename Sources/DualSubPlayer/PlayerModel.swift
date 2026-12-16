@@ -242,7 +242,7 @@ final class PlayerModel: ObservableObject {
                 // Warm the cache for the next episode in the background.
                 self.prepareNext(after: item)
                 self.prepareVocabForNext(after: item)
-                if self.autoAlign, self.savedOffsets(for: url) == nil { self.autoAlignJapanese(playable: playable, token: token) }
+                if self.autoAlign, self.savedOffsets(for: url) == nil, ProcessInfo.processInfo.environment["DUALSUB_NO_ALIGN"] == nil { self.autoAlignJapanese(playable: playable, token: token) }
                 if self.autoTranslate, item.hasJA, !FileManager.default.fileExists(atPath: EpisodeTranslation.outputURL(for: url).path) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         if self.loadToken == token, self.translation == nil { self.translateEpisode() }

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Japanese text-to-speech for words and lines (lookup card, Explain, Episode Vocab, P key).
 @MainActor
-final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = Speech()
     private let synth = AVSpeechSynthesizer()
     @Published private(set) var speaking: String?
@@ -35,6 +35,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     static var voiceDescription: String {
+        if Voicevox.shared.usable { return "VOICEVOX · \(Voicevox.shared.voice.name)" }
         guard let v = bestVoice() else { return "No Japanese voice installed" }
         let q = v.quality == .premium ? "Premium" : v.quality == .enhanced ? "Enhanced" : "Default (basic quality)"
         return "\(v.name) · \(q)"
@@ -51,17 +52,75 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard !say.isEmpty else { return }
         let m = PlayerModel.shared
         if m.isPlaying { m.player.pause() }
+        stopAll()
+        let isSlow = slow ?? Self.slow
+        offerNaturalVoiceOnce()
+        let vv = Voicevox.shared
+        if vv.usable {
+            speaking = text
+            let t0 = Date()
+            vv.synthesize(say, slow: isSlow) { [weak self] r in
+                guard let self, self.speaking == text else { return }
+                switch r {
+                case .success(let wav):
+                    self.lastLatency = Date().timeIntervalSince(t0)
+                    self.last = (say, "voicevox:\(vv.voiceStyle)", "ja-JP", isSlow ? 0.75 : 1)
+                    self.player = try? AVAudioPlayer(data: wav)
+                    self.player?.delegate = self
+                    if self.player?.play() != true { self.speakWithSystem(say, text: text, slow: isSlow) }
+                case .failure(let e):
+                    NSLog("DualSub VOICEVOX error: %@ (falling back to the system voice)", e.localizedDescription)
+                    self.speakWithSystem(say, text: text, slow: isSlow)
+                }
+            }
+            return
+        }
+        speakWithSystem(say, text: text, slow: isSlow)
+    }
+
+    private var player: AVAudioPlayer?
+    /// Seconds from click to audio for the last VOICEVOX clip (self-test / Settings).
+    private(set) var lastLatency: Double?
+
+    private func stopAll() {
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        player?.stop(); player = nil
+    }
+
+    /// The first time a speaker is used with only Apple's basic voice, offer the natural VOICEVOX voice.
+    private func offerNaturalVoiceOnce() {
+        guard !Voicevox.isInstalled, !Voicevox.declined, !Self.hasGoodVoice,
+              ProcessInfo.processInfo.environment["DUALSUB_SELFTEST"] == nil else { return }
+        if case .downloading = Voicevox.shared.state { return }
+        let a = NSAlert()
+        a.messageText = "Use a natural Japanese voice?"
+        a.informativeText = """
+        This Mac only has Apple's basic Japanese voice. DualSub can download VOICEVOX, a free Japanese voice engine \
+        that runs on your Mac and sounds much more natural (about \(Voicevox.totalDownloadMB) MB from github.com/VOICEVOX and \
+        the Open JTalk dictionary; saved in Application Support, removable in Settings).
+
+        Voices: No.7 (announcer) and 玄野武宏. Credit: VOICEVOX:No.7, VOICEVOX:玄野武宏.
+        """
+        a.addButton(withTitle: "Download (\(Voicevox.totalDownloadMB) MB)")
+        a.addButton(withTitle: "Not Now")
+        if a.runModal() == .alertFirstButtonReturn { Voicevox.shared.download(); PlayerModel.shared.flash("Downloading the natural voice… (see Settings)") }
+        else { Voicevox.declined = true }
+    }
+
+    private func speakWithSystem(_ say: String, text: String, slow isSlow: Bool) {
         let u = AVSpeechUtterance(string: say)
         u.voice = Self.bestVoice()
-        let isSlow = slow ?? Self.slow
         u.rate = isSlow ? AVSpeechUtteranceDefaultSpeechRate * 0.7 : AVSpeechUtteranceDefaultSpeechRate
         last = (say, u.voice?.identifier ?? "-", u.voice?.language ?? "-", u.rate)
         speaking = text
         synth.speak(u)
     }
 
-    func stop() { synth.stopSpeaking(at: .immediate); speaking = nil }
+    func stop() { stopAll(); speaking = nil }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully: Bool) {
+        Task { @MainActor in self.speaking = nil }
+    }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
         Task { @MainActor in self.speaking = nil }

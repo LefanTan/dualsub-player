@@ -1,0 +1,61 @@
+# How DualSub Player works
+
+Technical notes moved from the README. Everything here describes the current code.
+
+## Features
+
+- **Open any folder** (File ▸ Open Folder…, ⌘O, or drag a folder/video onto the window).
+  Videos are listed in a sidebar; the last folder, last video and playback position per video are remembered.
+- **Subtitle auto-detection** by filename: `<video>.ja.srt|ass|vtt` (also `.jpn`, `.jp`) and
+  `<video>.en.*` (also `.eng`); untagged `<video>.srt` is classified by its content.
+  Embedded MKV text tracks (ASS/SSA/SRT/WebVTT) are offered as a fallback, and you can load any file per language.
+- **MKV playback without bundled codecs**: a small built-in Matroska demuxer copies the H.264/HEVC video and
+  AAC/AC-3 audio packets into an MP4 with `AVAssetWriter` (no re-encoding; ~1 s for a 150 MB episode),
+  cached in `~/Library/Caches/DualSubPlayer/remux`, then played with AVPlayer. The next episode is prepared in the background.
+  For other codecs it falls back to an installed `ffmpeg` (Homebrew) if present.
+- **Own subtitle rendering**: Japanese line on top, English below in a smaller font. ASS tags are stripped; OP/ED
+  song lyrics, romaji, signs/typesetting and titles are filtered by style name. Per-language show/hide, ±100 ms timing
+  offsets and font sizes in the subtitle settings popover.
+- **Word lookup**: the Japanese line is tokenized (NLTokenizer). Click a word → playback pauses and a card shows the
+  reading, part of speech and English meanings, with deinflection of verb/adjective conjugations
+  (e.g. 忘れてた → 忘れる « -te iru « past). Drag across any characters, also across the line break of a
+  two-line subtitle; double-click a word; triple-click for the whole subtitle; shift-click or ⇧← / ⇧→ to
+  extend the selection; or type into the lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
+  look up on hover, furigana for the whole line.
+
+## AI translation and grammar
+
+- **Pronunciation:** 🔊 buttons on dictionary entries, Explain (the line and each bold word) and Vocab cards
+  speak with the best installed Japanese voice (reading in kana, so kanji aren't misread); right-click for slow.
+  Explain's *Play original* replays the line's audio from the episode and returns to where you were.
+  Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
+- **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
+- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the 10 words most worth learning before you watch: the app
+  scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
+  marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
+  short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
+  Lists are saved per episode; *Regenerate*, copy or save as Markdown. Settings can prepare the next episode's
+  list in the background.
+  *Grammar* lists the 6–8 grammar points that matter most for the episode's dialogue (casual contractions, rough /
+  childish / dialect speech, conditionals, passive…) with meaning, register, how it's formed and 2–3 real lines with
+  the pattern highlighted. A local pre-scan of ~40 patterns guides Claude; both lists are made in parallel (~15–20 s).
+- **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
+  translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
+  and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
+  Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
+  `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
+- **Translate with AI** (Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
+  with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
+  video. That file becomes the default English track; the original English stays selectable. It follows the
+  Japanese timing offset.
+- **Backend** (DualSub Player ▸ Settings): by default the app runs the Claude Code CLI (`claude -p`, no tools,
+  from a temp folder, no user settings, MCP servers or CLAUDE.md) so requests use your Claude subscription. It
+  finds `claude` on your PATH, or the copy that ships inside the Claude desktop app
+  (`~/Library/Application Support/Claude/claude-code/<version>/…`), or a path you set in Settings. Alternatively choose the Anthropic API (billed per token): API key stored in the Keychain, else
+  `ANTHROPIC_API_KEY`, else `ant auth login`.
+
+## Copying
+
+⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase,
+across both rows if needed (it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
+

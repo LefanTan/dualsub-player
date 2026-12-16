@@ -1,106 +1,101 @@
 # DualSub Player
 
-A native macOS (Apple silicon, macOS 14+) video player for immersion learning of
-Japanese: Japanese and English subtitles on screen at the same time, with
-click-to-look-up words from a bundled JMdict dictionary.
+**Watch Japanese shows with Japanese and English subtitles at the same time, and click any word to look it up.**
+A native macOS video player for learning Japanese through immersion.
 
+> [!NOTE]
+> **This is a vibe-coded personal project.** It was built almost entirely by prompting
+> [Claude Code](https://claude.com/claude-code), for my own use. It works well for me, but it has not been
+> reviewed or hardened the way a real product would be. Use at your own risk, and expect rough edges.
+
+![Main window: Japanese and English subtitles together](docs/screenshots/main.png)
 
 ## Features
 
-- **Open any folder** (File ▸ Open Folder…, ⌘O, or drag a folder/video onto the window).
-  Videos are listed in a sidebar; the last folder, last video and playback position per video are remembered.
-- **Subtitle auto-detection** by filename: `<video>.ja.srt|ass|vtt` (also `.jpn`, `.jp`) and
-  `<video>.en.*` (also `.eng`); untagged `<video>.srt` is classified by its content.
-  Embedded MKV text tracks (ASS/SSA/SRT/WebVTT) are offered as a fallback, and you can load any file per language.
-- **MKV playback without bundled codecs**: a small built-in Matroska demuxer copies the H.264/HEVC video and
-  AAC/AC-3 audio packets into an MP4 with `AVAssetWriter` (no re-encoding; ~1 s for a 150 MB episode),
-  cached in `~/Library/Caches/DualSubPlayer/remux`, then played with AVPlayer. The next episode is prepared in the background.
-  For other codecs it falls back to an installed `ffmpeg` (Homebrew) if present.
-- **Own subtitle rendering**: Japanese line on top, English below in a smaller font. ASS tags are stripped; OP/ED
-  song lyrics, romaji, signs/typesetting and titles are filtered by style name. Per-language show/hide, ±100 ms timing
-  offsets and font sizes in the subtitle settings popover.
-- **Word lookup**: the Japanese line is tokenized (NLTokenizer). Click a word → playback pauses and a card shows the
-  reading, part of speech and English meanings, with deinflection of verb/adjective conjugations
-  (e.g. 忘れてた → 忘れる « -te iru « past). Drag across any characters, also across the line break of a
-  two-line subtitle; double-click a word; triple-click for the whole subtitle; shift-click or ⇧← / ⇧→ to
-  extend the selection; or type into the lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
-  look up on hover, furigana for the whole line.
+- **Dual subtitles**: Japanese on top, English below, each with its own size, timing offset and show/hide.
+- **Click to look up**: click, drag or double-click any Japanese word for the reading and meanings from a built-in
+  dictionary (JMdict), including conjugated forms (忘れてた → 忘れる).
+- **Explain (AI)**: a side panel that breaks the current line down into a translation, a literal gloss and its grammar.
+- **Episode Prep (AI)**: before an episode, the 10 words and 6–8 grammar points that matter most for it, with real
+  lines from the episode that you can click to jump to.
+- **Pronunciation**: 🔊 buttons everywhere, using a natural Japanese voice (VOICEVOX, optional download) or Apple's voice,
+  plus *Play original* to replay the line from the show itself.
+- **Plays MKV files** without extra codecs (repackaged to MP4 on the fly, no re-encoding).
+- **Finds subtitles automatically** next to each video, including subtitles embedded in MKV files, and
+  **auto-aligns Japanese subtitle timing** to the audio.
+- AI translation of a whole episode's subtitles, copy line / selection, furigana, playback position per video.
 
-## AI translation and grammar
+| Word lookup | Explain |
+| --- | --- |
+| ![Lookup card](docs/screenshots/lookup.png) | ![Explain panel](docs/screenshots/explain.png) |
 
-- **Pronunciation:** 🔊 buttons on dictionary entries, Explain (the line and each bold word) and Vocab cards
-  speak with the best installed Japanese voice (reading in kana, so kanji aren't misread); right-click for slow.
-  Explain's *Play original* replays the line's audio from the episode and returns to where you were.
-  Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
-- **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
-- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the 10 words most worth learning before you watch: the app
-  scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
-  marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
-  short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
-  Lists are saved per episode; *Regenerate*, copy or save as Markdown. Settings can prepare the next episode's
-  list in the background.
-  *Grammar* lists the 6–8 grammar points that matter most for the episode's dialogue (casual contractions, rough /
-  childish / dialect speech, conditionals, passive…) with meaning, register, how it's formed and 2–3 real lines with
-  the pattern highlighted. A local pre-scan of ~40 patterns guides Claude; both lists are made in parallel (~15–20 s).
-- **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
-  translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
-  and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
-  Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
-  `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
-- **Translate with AI** (Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
-  with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
-  video. That file becomes the default English track; the original English stays selectable. It follows the
-  Japanese timing offset.
-- **Backend** (DualSub Player ▸ Settings): by default the app runs the Claude Code CLI (`claude -p`, no tools,
-  from a temp folder, no user settings, MCP servers or CLAUDE.md) so requests use your Claude subscription. It
-  finds `claude` on your PATH, or the copy that ships inside the Claude desktop app
-  (`~/Library/Application Support/Claude/claude-code/<version>/…`), or a path you set in Settings. Alternatively choose the Anthropic API (billed per token): API key stored in the Keychain, else
-  `ANTHROPIC_API_KEY`, else `ant auth login`.
+| Episode Prep: vocab | Episode Prep: grammar |
+| --- | --- |
+| ![Episode vocab](docs/screenshots/vocab.png) | ![Episode grammar](docs/screenshots/grammar.png) |
 
-## Copying
+## Requirements
 
-⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase,
-across both rows if needed (it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
+- macOS 14 or later on Apple silicon
+- Xcode command line tools (Swift 5.9+) and Python 3 to build
+- **Optional, for the AI features** (Explain, Episode Prep, AI translation): either
+  [Claude Code](https://claude.com/claude-code) signed in with a Claude subscription (the default; requests count
+  toward your plan), or an Anthropic API key. Everything else works offline.
 
-## Keyboard
+Videos and subtitles are **not included**. Bring your own.
+
+## Install
+
+```bash
+git clone https://github.com/LefanTan/dualsub-player.git
+cd dualsub-player
+./scripts/build-app.sh      # builds "DualSub Player.app" and installs it to ~/Applications
+```
+
+The first build downloads JMdict and builds the dictionary (about 50 MB, not stored in git).
+
+## Using it
+
+1. **File ▸ Open Folder…** (⌘O), or drag a folder or video onto the window.
+2. Name subtitle files after the video, with a language tag:
+
+   ```
+   Episode 01.mkv
+   Episode 01.ja.srt      ← Japanese (.ja / .jpn / .jp; .srt, .ass, .vtt)
+   Episode 01.en.ass      ← English  (.en / .eng)
+   ```
+
+   Untagged `Episode 01.srt` files are classified by their content. Embedded MKV text tracks are used when there is no
+   file, and you can load any subtitle file from the Subtitles menu.
+3. Click a Japanese word to look it up. Press **G** to explain the line and **V** for Episode Prep.
+
+### Keyboard
 
 | Key | Action |
 | --- | --- |
-| Space | play / pause |
-| ← / → | seek −5 s / +5 s |
-| A / D | previous / next subtitle line |
-| S | replay current line |
-| J / E | toggle Japanese / English |
-| F | fullscreen |
-| G | explain the current line (AI) |
-| V | episode prep: the vocab and grammar to learn before watching (AI) |
-| P | hear the pronunciation of the lookup word / Explain line / current line |
-| Esc | close the lookup card, else the Vocab / Explain panel |
-| ⌘C | copy selection / current Japanese line |
-| [ / ] | Japanese timing −/+100 ms (Shift for English) |
-| Esc | close lookup |
+| Space | Play / pause |
+| ← / → | Back / forward 5 s |
+| A / D | Previous / next subtitle line |
+| S | Replay the current line |
+| J / E | Show / hide Japanese / English |
+| G | Explain the current line (AI) |
+| V | Episode Prep: vocab and grammar (AI) |
+| P | Hear the pronunciation |
+| [ / ] | Japanese timing −/+ 100 ms (hold Shift for English) |
+| F | Full screen |
+| ⌘C | Copy the selection or current line |
+| Esc | Close the lookup card or side panel |
 
-## Building
+More detail on how things work is in [docs/how-it-works.md](docs/how-it-works.md).
 
-Requires the Xcode command line tools (Swift 5.9+) and Python 3.
+## Credits and licenses
 
-```bash
-./scripts/build-app.sh          # builds dist/DualSub Player.app and installs it to ~/Applications
-```
-
-The dictionary (`Resources/jmdict.sqlite`, ~50 MB) is not in git: `scripts/build-dict.py` downloads the
-latest JMdict English release from [jmdict-simplified](https://github.com/scriptin/jmdict-simplified) and converts it;
-`build-app.sh` runs it automatically when the file is missing.
-
-Developer helpers (run the binary directly):
-
-```bash
-.build/release/DualSubPlayer --lookup 食べられなかった
-.build/release/DualSubPlayer --subs path/to/file.ass
-.build/release/DualSubPlayer --remux in.mkv out.mp4
-```
-
-## Licenses
-
-JMdict is the property of the Electronic Dictionary Research and Development Group and is used under the
-[CC BY-SA 4.0](https://www.edrdg.org/edrdg/licence.html) licence.
+- **JMdict**: the dictionary data is the property of the
+  [Electronic Dictionary Research and Development Group](https://www.edrdg.org/) and is used in conformance with the
+  Group's [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0). It is converted from
+  [jmdict-simplified](https://github.com/scriptin/jmdict-simplified).
+- **VOICEVOX** (optional download, not bundled): [VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core) (MIT) with
+  ONNX Runtime and the [Open JTalk](https://open-jtalk.sourceforge.net/) dictionary (modified BSD).
+  Voices: **VOICEVOX:No.7** (non-commercial use with credit) and **VOICEVOX:玄野武宏** (free with credit). See the
+  [voice terms](https://github.com/VOICEVOX/voicevox_vvm).
+- AI features use [Claude](https://www.anthropic.com/claude) through Claude Code or the Anthropic API.
+- Screenshots use a demo clip and a dialogue written for this README (no third-party video).

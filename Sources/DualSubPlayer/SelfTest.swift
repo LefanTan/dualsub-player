@@ -11,8 +11,48 @@ enum SelfTest {
         else { try? line.write(toFile: path, atomically: true, encoding: .utf8) }
     }
 
+    /// DUALSUB_SCREENSHOTS=<dir>: README screenshots (main, lookup, explain, vocab, grammar) with real AI answers.
+    static func screenshots(_ dir: String) {
+        let m = PlayerModel.shared
+        func shot(_ name: String) { snapshot(dir + "/" + name + ".png") }
+        func wait(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
+        func poll(_ done: @escaping () -> Bool, _ then: @escaping () -> Void, t0: Date = Date()) {
+            if done() || Date().timeIntervalSince(t0) > 120 { wait(0.8, then); return }
+            wait(0.5) { poll(done, then, t0: t0) }
+        }
+        m.player.pause()
+        m.seek(to: 10.5)
+        wait(1.5) {
+            m.player.pause()
+            shot("main")
+            if let ja = m.jaLine, let r = ja.range(of: "京都") {
+                m.select(line: ja, lineIndex: 0, start: ja.distance(from: ja.startIndex, to: r.lowerBound), length: 2)
+            }
+            wait(1.0) {
+                shot("lookup")
+                m.closeLookup()
+                m.seek(to: 15)
+                wait(0.8) {
+                    m.explainCurrentLine()
+                    poll({ m.explainState?.loading == false }) {
+                        shot("explain")
+                        m.closeExplain()
+                        m.seek(to: 10.5)
+                        m.openVocab()
+                        poll({ m.vocabState?.loading == false && m.vocabState?.grammarLoading == false }) {
+                            shot("vocab")
+                            m.vocabState?.tab = .grammar
+                            wait(0.8) { shot("grammar"); log("done") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     static func run(out: String) {
         let m = PlayerModel.shared
+        if let dir = ProcessInfo.processInfo.environment["DUALSUB_SCREENSHOTS"] { screenshots(dir); return }
         let seekTo = Double(ProcessInfo.processInfo.environment["DUALSUB_SEEK"] ?? "88") ?? 88
         log("windows: \(NSApp.windows.map { "\($0.title) visible=\($0.isVisible) \($0.frame)" })")
         log("current: \(m.current?.name ?? "nil"), item: \(m.player.currentItem != nil), duration: \(m.duration), status: \(m.status ?? "-"), error: \(m.errorMessage ?? "-")")

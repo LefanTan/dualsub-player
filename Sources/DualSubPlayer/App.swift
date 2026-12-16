@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.global(qos: .utility).async { ClaudeCodeCLI.shared.warmUp() }
+        MainActor.assumeIsolated { if Voicevox.shared.usable { Voicevox.shared.prepare() } }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated { KeyHandler.handle(event) }
             return handled ? nil : event

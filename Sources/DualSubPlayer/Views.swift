@@ -937,6 +937,49 @@ struct VocabCard: View {
     }
 }
 
+// MARK: - Natural voice (VOICEVOX) settings
+
+struct NaturalVoiceSettings: View {
+    @EnvironmentObject var model: PlayerModel
+    @ObservedObject var vv = Voicevox.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch vv.state {
+            case .notInstalled:
+                HStack {
+                    Text("Natural Japanese voice (VOICEVOX, free, runs on this Mac)").font(.caption)
+                    Spacer()
+                    Button("Download (\(Voicevox.totalDownloadMB) MB)") { Voicevox.shared.download() }
+                }
+            case .downloading(let f, let what):
+                HStack {
+                    ProgressView(value: f).frame(width: 160)
+                    Text(what).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { Voicevox.shared.cancelDownload() }
+                }
+            case .installed, .ready, .failed:
+                Toggle("Use the natural voice (VOICEVOX)", isOn: Binding(get: { Voicevox.enabled },
+                                                                          set: { Voicevox.enabled = $0; model.objectWillChange.send(); vv.objectWillChange.send() }))
+                Picker("Voice", selection: $vv.voiceStyle) {
+                    ForEach(Voicevox.voices) { Text($0.name).tag($0.style) }
+                }
+                .onChange(of: vv.voiceStyle) { _, _ in Voicevox.shared.prepare() }
+                HStack {
+                    Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }
+                    if let l = Speech.shared.lastLatency { Text(String(format: "last clip %.2f s", l)).font(.caption2).foregroundStyle(.tertiary) }
+                    Spacer()
+                    Button("Remove Downloaded Voices") { Voicevox.shared.remove() }
+                }
+                if case .failed(let e) = vv.state { Text("VOICEVOX error: \(e). Using Apple's voice instead.").font(.caption).foregroundStyle(.red) }
+                Text("Credit: \(Voicevox.voices.map(\.credit).joined(separator: ", ")). VOICEVOX CORE \(Voicevox.coreVersion) (MIT), Open JTalk dictionary. \(vv.voice.note)")
+                    .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+    }
+}
+
 // MARK: - Settings window
 
 struct SettingsView: View {
@@ -987,7 +1030,8 @@ struct SettingsView: View {
                     Button("Test") { Speech.shared.speak("今日はいい天気ですね。") }
                 }
                 Toggle("Speak slowly", isOn: Binding(get: { Speech.slow }, set: { Speech.slow = $0; model.objectWillChange.send() }))
-                if !Speech.hasGoodVoice {
+                NaturalVoiceSettings()
+                if !Speech.hasGoodVoice && !Voicevox.isInstalled {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Only a basic Japanese voice is installed. For much more natural speech, download an Enhanced or Premium Japanese voice (e.g. Kyoko or Otoya) in System Settings ▸ Accessibility ▸ Spoken Content ▸ System voice ▸ Manage Voices.")
                             .font(.caption).foregroundStyle(.secondary)

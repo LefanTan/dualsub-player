@@ -8,7 +8,7 @@ Run: python3 scripts/check-tooltips.py
 """
 import re, sys, pathlib
 
-CONTROL = re.compile(r'(?<![\w.])(Button|Toggle|Picker|Slider)\s*[({]')
+CONTROL = re.compile(r'(?<![\w.])(Button|Toggle|Picker|Slider|Stepper)\s*[({]')
 root = pathlib.Path(__file__).resolve().parent.parent / "Sources" / "DualSubPlayer"
 missing = []
 for f in sorted(root.glob("*.swift")):

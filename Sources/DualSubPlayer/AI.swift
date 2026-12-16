@@ -496,7 +496,7 @@ enum MockAI {
                                  "formation": "て-form + しまう", "examples": [["cue": 2, "hit": ""], ["cue": 3, "hit": ""]]]]], usage)
         }
         if props["words"] != nil {
-            return (["words": (1...10).map { ["candidate": $0, "word": "", "reading": "", "meaning": "[mock] meaning \($0)",
+            return (["words": (1...EpisodeVocab.wordCount).map { ["candidate": $0, "word": "", "reading": "", "meaning": "[mock] meaning \($0)",
                                               "level": "N3", "note": "[mock] note", "examples": [Int]()] as [String: Any] }], usage)
         }
         if props["translations"] != nil {

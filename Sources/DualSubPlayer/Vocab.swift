@@ -1,12 +1,12 @@
 import AppKit
 import Foundation
 
-// MARK: - Episode Vocab: the 10 words worth learning before watching an episode.
+// MARK: - Episode Vocab: the words (15 by default, see `wordCount`) worth learning before watching an episode.
 //
 // 1. Locally: tokenize every Japanese cue, reduce words to dictionary forms with JMdict
 //    (longest match + deinflection), count them, drop function words, very basic words,
 //    names and the user's Known words, and keep the ~90 best candidates.
-// 2. Claude (sonnet, JSON) picks the top 10 by importance to this episode × difficulty and
+// 2. Claude (sonnet, JSON) picks the top N by importance to this episode × difficulty and
 //    writes a short spoiler-free note. Example lines are chosen by cue number from each
 //    candidate's real occurrences, so they are never invented.
 
@@ -42,6 +42,8 @@ struct VocabResult: Codable, Equatable {
     var grammarSeconds: Double?
     var grammarUsage: String?
     var grammarModel: String?
+    /// Words asked for (nil in lists saved before the count was a setting: those asked for 10).
+    var requested: Int?
 }
 
 enum PrepTab: String { case vocab, grammar }
@@ -187,17 +189,26 @@ enum EpisodeVocab {
         return byID.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.id < $1.id }.prefix(limit).map { $0 }
     }
 
-    // MARK: Step 2 — Claude picks the top 10
+    // MARK: Step 2 — Claude picks the top N
 
-    static let instructions = """
+    /// How many words Episode Prep lists (Settings or the panel's menu; 5–30, default 15).
+    static var wordCount: Int {
+        get { let n = UserDefaults.standard.integer(forKey: "prepWords"); return n == 0 ? 15 : min(30, max(5, n)) }
+        set { UserDefaults.standard.set(min(30, max(5, newValue)), forKey: "prepWords") }
+    }
+    static let wordCountChoices = [5, 10, 15, 20, 25, 30]
+
+    static func instructions(count n: Int) -> String { instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)") }
+
+    private static let instructionsTemplate = """
     You are an experienced Japanese teacher. A learner (comfortable with JLPT N5–N4 basics, still building vocabulary) \
-    is about to watch the episode below with Japanese subtitles and wants a short reading list first: the 10 words that \
+    is about to watch the episode below with Japanese subtitles and wants a short reading list first: the {N} words that \
     will most help them follow THIS episode.
 
     You get the episode's full Japanese script (cue number, time, text) and a list of candidate words found in it \
     (dictionary form, reading, how often it appears, whether JMdict marks it common, dictionary glosses, the cues it appears in).
 
-    Pick exactly 10 candidates, ranked best first, by combining:
+    Pick exactly {N} candidates, ranked best first, by combining:
     - importance to understanding this episode's story, themes, setting or running jokes (words that recur, carry key \
     scenes or name central concepts beat incidental ones), and
     - difficulty: skip words a learner at this level almost certainly knows; prefer words they would likely miss by ear.
@@ -256,12 +267,12 @@ enum EpisodeVocab {
     }
 
     static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel,
-                    phase: @escaping @Sendable (String) -> Void) async throws -> VocabResult {
+                    count: Int = EpisodeVocab.wordCount, phase: @escaping @Sendable (String) -> Void) async throws -> VocabResult {
         let t0 = Date()
         let title = video.deletingPathExtension().lastPathComponent
         guard !ja.isEmpty else { throw Failure(message: "This episode has no Japanese subtitles.") }
         guard JMDict.shared.isAvailable else { throw Failure(message: "The Japanese dictionary is missing from the app.") }
-        let cands = candidates(ja: ja, known: known)
+        let cands = candidates(ja: ja, known: known, limit: max(90, count * 6))
         guard cands.count >= 3 else { throw Failure(message: "Couldn't find enough vocabulary in the Japanese subtitles.") }
         phase("Found \(cands.count) candidate words in \(ja.count) lines · asking Claude (\(model))…")
 
@@ -276,7 +287,7 @@ enum EpisodeVocab {
 
         let json: Any, usage: ClaudeClient.Usage
         do {
-            (json, usage) = try await AI.json(instructions: instructions, context: script, user: user, schema: schema,
+            (json, usage) = try await AI.json(instructions: instructions(count: count), context: script, user: user, schema: schema,
                                               effort: "low", model: model, timeout: timeout)
         } catch {
             if Date().timeIntervalSince(t0) >= timeout - 2 { throw Failure(message: "Claude took longer than \(Int(timeout)) s. Try again.") }
@@ -302,11 +313,12 @@ enum EpisodeVocab {
             words.append(VocabWord(word: word, reading: reading == word ? "" : reading,
                                    meaning: s("meaning").isEmpty ? c.glosses.first ?? "" : s("meaning"),
                                    level: s("level"), note: s("note"), count: c.count, examples: examples))
-            if words.count == 10 { break }
+            if words.count == count { break }
         }
         guard !words.isEmpty else { throw Failure(message: "Claude didn't return usable words. Try again.") }
         return VocabResult(video: video.path, title: title, words: words, created: Date(),
-                           seconds: Date().timeIntervalSince(t0), candidates: cands.count, model: model, usage: usage.summary)
+                           seconds: Date().timeIntervalSince(t0), candidates: cands.count, model: model, usage: usage.summary,
+                           requested: count)
     }
 
     // MARK: Export

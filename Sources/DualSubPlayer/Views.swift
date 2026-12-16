@@ -759,13 +759,30 @@ struct PrepModelMenu: View {
                 ForEach(AI.models, id: \.id) { Text("\($0.label) — \($0.note)").tag($0.id) }
             }
             .pickerStyle(.inline)
+            Picker("Words: \(EpisodeVocab.wordCount)", selection: Binding(get: { EpisodeVocab.wordCount }, set: { EpisodeVocab.wordCount = $0; model.objectWillChange.send() })) {
+                ForEach(EpisodeVocab.wordCountChoices, id: \.self) { Text("\($0) words").tag($0) }
+            }
             Divider()
-            Button("Regenerate with \(AI.label(AI.prepModel))") { model.openVocab(regenerate: true) }.disabled(busy)
+            Button(regenerateTitle) { model.openVocab(regenerate: true) }.disabled(busy)
         } label: {
             Text(AI.label(AI.prepModel)).font(.caption)
         }
         .menuStyle(.borderlessButton).fixedSize()
-        .help("Model for new Episode Prep lists: \(AI.label(AI.prepModel)). Click to change it or regenerate with it")
+        .help("New Episode Prep lists: \(EpisodeVocab.wordCount) words with \(AI.label(AI.prepModel)). Click to change, or to regenerate this list")
+    }
+
+    /// "Regenerate with Sonnet", or "Regenerate with 15 words" when the open list has a different size.
+    var regenerateTitle: String {
+        let n = EpisodeVocab.wordCount
+        let saved = model.vocabState?.result.map { $0.requested ?? 10 }
+        let words = saved != nil && saved != n ? "\(n) words" : nil
+        let m = model.vocabState?.result.map { $0.model != AI.prepModel } == true ? AI.label(AI.prepModel) : nil
+        switch (m, words) {
+        case let (m?, w?): return "Regenerate with \(m), \(w)"
+        case let (m?, nil): return "Regenerate with \(m)"
+        case let (nil, w?): return "Regenerate with \(w)"
+        default: return "Regenerate"
+        }
     }
 }
 
@@ -821,7 +838,7 @@ struct VocabPanel: View {
 
     @ViewBuilder func vocab(_ st: VocabState) -> some View {
         if st.loading {
-            loading(since: st.started, st.phase, "Picking the 10 words that matter most for this episode. Usually 10–30 s; you can keep watching.")
+            loading(since: st.started, st.phase, "Picking the \(st.result?.requested ?? EpisodeVocab.wordCount) words that matter most for this episode. Usually 10–30 s; you can keep watching.")
         }
         if let err = st.error {
             Text(err).foregroundStyle(.red).textSelection(.enabled)
@@ -1061,6 +1078,8 @@ struct SettingsView: View {
                     ForEach(AI.models, id: \.id) { Text("\($0.label) (\($0.note))").tag($0.id) }
                 }
                 .help("Which Claude model builds Episode Prep's vocab and grammar lists (V)")
+                Stepper("Episode Prep words: \(EpisodeVocab.wordCount)", value: Binding(get: { EpisodeVocab.wordCount }, set: { EpisodeVocab.wordCount = $0; model.objectWillChange.send() }), in: 5...30)
+                    .help("How many words Episode Prep lists for each episode (5–30)")
                 Text("Sonnet takes about 10–20 s per list; Opus picks more carefully but can take a minute or more; Haiku is quickest. Saved lists keep the model that made them; use Regenerate in Episode Prep to redo one.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))

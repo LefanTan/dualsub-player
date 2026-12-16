@@ -30,7 +30,7 @@ Technical notes moved from the README. Everything here describes the current cod
   Explain's *Play original* replays the line's audio from the episode and returns to where you were.
   Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
 - **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
-- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the 10 words most worth learning before you watch: the app
+- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the words most worth learning (15 by default; change it in Settings or the panel's model menu) before you watch: the app
   scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
   short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).

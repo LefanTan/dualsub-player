@@ -16,7 +16,7 @@ A native macOS video player for learning Japanese through immersion.
 - **Click to look up**: click, drag or double-click any Japanese word for the reading and meanings from a built-in
   dictionary (JMdict), including conjugated forms (忘れてた → 忘れる).
 - **Explain (AI)**: a side panel that breaks the current line down into a translation, a literal gloss and its grammar.
-- **Episode Prep (AI)**: before an episode, the 10 words and 6–8 grammar points that matter most for it, with real
+- **Episode Prep (AI)**: before an episode, the 15 words (adjustable) and 6–8 grammar points that matter most for it, with real
   lines from the episode that you can click to jump to.
 - **Pronunciation**: 🔊 buttons everywhere, using a natural Japanese voice (VOICEVOX, optional download) or Apple's voice,
   plus *Play original* to replay the line from the show itself.

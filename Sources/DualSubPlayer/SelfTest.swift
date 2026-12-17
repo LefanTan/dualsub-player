@@ -104,10 +104,90 @@ enum SelfTest {
         }
     }
 
+    /// DUALSUB_DEMO_LONG=1: a ~25 s scripted session for a screen recording (no snapshots): plays from
+    /// DUALSUB_DEMO_T, looks up DUALSUB_DEMO_WORD, opens Explain, then Episode Prep (key words, then grammar).
+    /// Logs "window <frame>" first (for the recorder) and "go" when playback starts.
+    static func demoLong() {
+        let m = PlayerModel.shared
+        let env = ProcessInfo.processInfo.environment
+        let t0 = Double(env["DUALSUB_DEMO_T"] ?? "0") ?? 0
+        let word = env["DUALSUB_DEMO_WORD"] ?? ""
+        func wait(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
+        @MainActor func ready(_ k: Int, _ go: @escaping () -> Void) {
+            if m.tracks[.support] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
+        }
+        // Frames: the window at nominal resolution every 0.1 s, JPEG-encoded off the main thread, with a concat
+        // list of real durations (DUALSUB_DEMO_LONG_DIR).
+        let dir = env["DUALSUB_DEMO_LONG_DIR"] ?? NSTemporaryDirectory()
+        let q = DispatchQueue(label: "frames")
+        var recording = false, n = 0, last = Date(), list = ""
+        let wid = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }).map { CGWindowID($0.windowNumber) }
+        func grab() {
+            guard recording, let wid else { return }
+            let now = Date()
+            if n > 0 { let d = now.timeIntervalSince(last); q.async { list += "duration \(d)\n" } }
+            last = now
+            if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, wid, [.boundsIgnoreFraming, .nominalResolution]) {
+                let name = String(format: "r%05d.jpg", n); n += 1
+                q.async {
+                    list += "file '\(name)'\n"
+                    let data = NSBitmapImageRep(cgImage: img).representation(using: .jpeg, properties: [.compressionFactor: 0.9])
+                    try? data?.write(to: URL(fileURLWithPath: dir + "/" + name))
+                }
+            }
+            wait(0.08) { grab() }
+        }
+        func stopRecording(_ then: @escaping () -> Void) {
+            recording = false
+            q.async {
+                list += "duration 0.1\n"
+                try? list.write(toFile: dir + "/concat.txt", atomically: true, encoding: .utf8)
+                DispatchQueue.main.async { then() }
+            }
+        }
+        // Build Episode Prep first (real AI unless saved) so the recording shows the finished lists.
+        @MainActor func prepped(_ k: Int, _ go: @escaping () -> Void) {
+            let st = m.vocabState
+            if (st?.loading == false && st?.grammarLoading == false) || k > 360 { log("prep ready after \(k / 2) s"); m.closeVocab(); go() }
+            else { wait(0.5) { prepped(k + 1, go) } }
+        }
+        ready(0) {
+          m.openVocab()
+          prepped(0) {
+            m.player.pause()
+            m.seek(to: t0)
+            wait(4.0) {
+                log("go")
+                recording = true; grab()
+                m.player.play()
+                wait(7.0) {
+                    m.player.pause()
+                    if let learn = m.learnLine, let r = learn.range(of: word) {
+                        m.select(line: learn, lineIndex: 0, start: learn.distance(from: learn.startIndex, to: r.lowerBound), length: word.count)
+                    }
+                    wait(3.5) {
+                        m.closeLookup()
+                        m.explainCurrentLine()
+                        wait(5.0) {
+                            m.closeExplain()
+                            m.openVocab()
+                            wait(4.5) {
+                                m.vocabState?.tab = .grammar
+                                wait(3.5) { m.closeVocab(); wait(1.0) { stopRecording { log("frames \(n)"); log("done") } } }
+                            }
+                        }
+                    }
+                }
+            }
+          }
+        }
+    }
+
     static func run(out: String) {
         let m = PlayerModel.shared
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_SCREENSHOTS"] { screenshots(dir); return }
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_DEMO"] { demo(dir); return }
+        if ProcessInfo.processInfo.environment["DUALSUB_DEMO_LONG"] == "1" { demoLong(); return }
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_SETTINGS_SHOTS"] { settingsShots(dir); return }
         if ProcessInfo.processInfo.environment["DUALSUB_TEST_LANG"] == "1" { languageTest(out); return }
         let seekTo = Double(ProcessInfo.processInfo.environment["DUALSUB_SEEK"] ?? "88") ?? 88

@@ -68,6 +68,9 @@ Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the
   DUALSUB_SELFTEST=<dir>/x.png .build/debug/DualSubPlayer` writes frames and `concat.txt`; build `demo.mp4` (h264,
   ~1200 px) and `demo.gif` (≤3 MB: ~600 px, 3 fps, 80 colours) with ffmpeg's concat demuxer. Episode Prep shots come
   from `DUALSUB_TEST_PREP=1` (`<out>.vocab.png` …). Crop the sidebar off. Use early, spoiler-free scenes only.
+- The site's tour video (`assets/tour.mp4` / `.webm`, second section): `DUALSUB_DEMO_LONG=1 DUALSUB_DEMO_LONG_DIR=<dir>
+  DUALSUB_DEMO_T=<s> DUALSUB_DEMO_WORD=<word> DUALSUB_OPEN=<video> DUALSUB_SELFTEST=<dir>/x.png` records ~10 fps frames
+  and `concat.txt` (play, lookup, Explain, Episode Prep); encode with the same crop, 1000 px, H.264 + VP9.
 - `swift scripts/make-social-preview.swift <screenshot> <out.png>` builds a 1280×640 share image.
 - Pages needs the repo to be public (free plan); then enable it with source `gh-pages` `/`.
 - Releases: `./scripts/build-app.sh`, then `ditto -c -k --keepParent "$HOME/Applications/DualSub Player.app"

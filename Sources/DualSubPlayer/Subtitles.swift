@@ -1,9 +1,12 @@
 import Foundation
 
+/// A subtitle role: the language being learned (top line) or the support language (bottom line).
+/// Raw values are the saved names from when the roles were fixed to Japanese and English.
 enum SubLang: String, CaseIterable, Identifiable {
-    case ja, en
+    case learn = "ja", support = "en"
     var id: String { rawValue }
-    var label: String { self == .ja ? "Japanese" : "English" }
+    var info: LanguageInfo { self == .learn ? Languages.learningInfo : Languages.supportInfo }
+    var label: String { info.name }
 }
 
 struct Cue: Equatable {
@@ -84,7 +87,7 @@ enum SubtitleParser {
             }
             t = r.precomposedStringWithCanonicalMapping
         }
-        if lang != .en { t = Languages.pack.cleanSubtitle(t) }   // the learning language's own clean-up
+        if lang != .support { t = Languages.pack.cleanSubtitle(t) }   // the learning language's own clean-up
         let lines = t.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -179,14 +182,14 @@ enum SubtitleParser {
     /// The learning-language role if the text looks like the learning language, else support.
     static func guessLanguage(_ track: SubtitleTrack) -> SubLang {
         let sample = track.cues.prefix(200).map(\.text).joined()
-        return Languages.pack.looksLike(sample) ? .ja : .en
+        return Languages.pack.looksLike(sample) ? .learn : .support
     }
 
     /// Role for a language code: learning, support, or nil for any other language.
     static func role(forCode code: String?) -> SubLang? {
         guard let code else { return nil }
-        if code == Languages.learning { return .ja }
-        if code == Languages.support { return .en }
+        if code == Languages.learning { return .learn }
+        if code == Languages.support { return .support }
         return nil
     }
 
@@ -207,8 +210,8 @@ enum SubtitleParser {
             guard name.hasPrefix(base + ".") else { continue }
             let tags = name.dropFirst(base.count + 1).lowercased().split(whereSeparator: { ".-_ ".contains($0) }).map(String.init)
             let codes = tags.compactMap(Languages.code(forExactTag:))
-            if codes.contains(Languages.learning) { out.append(Sidecar(url: url, lang: .ja)) }
-            else if codes.contains(Languages.support) { out.append(Sidecar(url: url, lang: .en)) }
+            if codes.contains(Languages.learning) { out.append(Sidecar(url: url, lang: .learn)) }
+            else if codes.contains(Languages.support) { out.append(Sidecar(url: url, lang: .support)) }
             else if !codes.isEmpty { continue }   // a subtitle in some other language
             else if let track = try? load(url: url, lang: nil) { out.append(Sidecar(url: url, lang: guessLanguage(track))) }
         }
@@ -236,6 +239,13 @@ struct EmbeddedSubtitle: Identifiable, Hashable {
               let mkv = try? MKVFile(url: url, indexFrames: false) else { return [] }
         return mkv.tracks.filter { $0.isSubtitle && textCodecs.contains($0.codecID) }
             .map { EmbeddedSubtitle(trackNumber: $0.number, language: $0.language, name: $0.name, codec: $0.codecID) }
+    }
+
+    /// Audio track languages of an MKV/WebM ("jpn", "eng"…), skipping "und".
+    static func audioLanguages(_ url: URL) -> [String] {
+        guard url.pathExtension.lowercased() == "mkv" || url.pathExtension.lowercased() == "webm",
+              let mkv = try? MKVFile(url: url, indexFrames: false) else { return [] }
+        return mkv.tracks.filter { $0.isAudio && $0.language != "und" }.map(\.language)
     }
 
     func load(from url: URL) throws -> SubtitleTrack {

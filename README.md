@@ -1,9 +1,11 @@
-# DualSub Player: a dual-subtitle video player for Mac to learn Japanese
+# DualSub Player: a dual-subtitle video player for Mac to learn languages from shows
 
-**Watch anime and Japanese TV with Japanese and English subtitles at the same time, and click any word to look it up.**
-DualSub Player is a free, open-source macOS video player for learning Japanese through immersion: dual subtitles,
-a built-in Japanese–English dictionary (JMdict) with JLPT levels, AI grammar explanations, and an Episode Prep list
-of the words and grammar to learn before you watch.
+**Watch shows with subtitles in the language you're learning and in your own language at the same time, and click any
+word to look it up.** DualSub Player is a free, open-source macOS video player for learning a language through
+immersion: dual subtitles, AI grammar explanations, and an Episode Prep list of the words and grammar to learn before
+you watch. It works with any language pair; **Japanese** has the deepest support so far (a built-in Japanese–English
+dictionary from JMdict, JLPT levels, furigana and natural VOICEVOX voices), and other languages run on AI and Apple's
+voices.
 
 > [!NOTE]
 > **This is a vibe-coded personal project.** It was built almost entirely by prompting
@@ -16,20 +18,26 @@ of the words and grammar to learn before you watch.
 
 ## Features
 
-- **Dual subtitles**: Japanese on top, English below, each with its own size, timing offset and show/hide.
-- **Click to look up**: click, drag or double-click any Japanese word for the reading and meanings from a built-in
-  dictionary (JMdict), including conjugated forms (忘れてた → 忘れる).
+- **Any language pair**: choose the language you're learning and your own language in Settings ▸ Languages; a folder
+  can have its own pair, and DualSub offers one when a folder's subtitles are in another language.
+- **Dual subtitles**: the learning language on top, yours below, each with its own size, timing offset and show/hide.
+- **Click to look up**: click, drag or double-click any word. For Japanese: the reading and meanings from a built-in
+  dictionary (JMdict), including conjugated forms (忘れてた → 忘れる). For other languages, Explain covers it.
 - **Explain (AI)**: a side panel that breaks the current line down into a translation and its grammar.
 - **Episode Prep**: before an episode, the key words (20 by default) and grammar points (10) that matter most for it,
   picked by AI, with real lines from the episode that you can click to jump to. Plus, without AI: *All* lists every
   word in the episode in order, the Grammar tab lists every pattern found, and *Review* collects the words you looked
-  up while watching. Words carry JLPT levels (N5–N1); set *My Japanese level* in Settings so easier words are skipped.
-- **Pronunciation**: 🔊 buttons everywhere, using a natural Japanese voice (VOICEVOX, optional download) or Apple's voice,
+  up while watching. Japanese words carry JLPT levels (N5–N1); set *My level* in Settings ▸ Languages so easier words
+  are skipped.
+- **Pronunciation**: 🔊 buttons everywhere, using Apple's voice for the language (for Japanese, optionally a natural
+  VOICEVOX voice),
   plus *Play original* to replay the line from the show itself.
 - **Plays MKV files** without extra codecs (repackaged to MP4 on the fly, no re-encoding).
 - **Finds subtitles automatically** next to each video, including subtitles embedded in MKV files, and
-  **auto-aligns Japanese subtitle timing** to the audio.
+  **auto-aligns the learning-language subtitle timing** to the audio.
 - AI translation of a whole episode's subtitles, copy line / selection, furigana, playback position per video.
+- **Known words** per language: mark words as known and they stay out of future lists; search, import and export
+  them in Settings.
 
 | Word lookup | Explain |
 | --- | --- |
@@ -38,6 +46,10 @@ of the words and grammar to learn before you watch.
 | Episode Prep: vocab | Episode Prep: grammar |
 | --- | --- |
 | ![Episode vocab](docs/screenshots/vocab.png) | ![Episode grammar](docs/screenshots/grammar.png) |
+
+| Settings: languages |
+| --- |
+| ![Settings, Languages tab](docs/screenshots/settings-languages.png) |
 
 ## Requirements
 
@@ -69,17 +81,18 @@ The first build downloads JMdict and builds the dictionary (about 50 MB, not sto
 ## Using it
 
 1. **File ▸ Open Folder…** (⌘O), or drag a folder or video onto the window.
-2. Name subtitle files after the video, with a language tag:
+2. Name subtitle files after the video, with a language tag (two- or three-letter codes or the English name):
 
    ```
    Episode 01.mkv
-   Episode 01.ja.srt      ← Japanese (.ja / .jpn / .jp; .srt, .ass, .vtt)
-   Episode 01.en.ass      ← English  (.en / .eng)
+   Episode 01.ja.srt      ← the language you're learning (.ja / .jpn, .es / .spa, .zh / .chi …; .srt, .ass, .vtt)
+   Episode 01.en.ass      ← your language (.en / .eng …)
    ```
 
    Untagged `Episode 01.srt` files are classified by their content. Embedded MKV text tracks are used when there is no
-   file, and you can load any subtitle file from the Subtitles menu.
-3. Click a Japanese word to look it up. Press **G** to explain the line and **V** for Episode Prep.
+   file, and you can load any subtitle file from the Subtitles menu. If a folder's subtitles are in a language other
+   than the one you're learning, a banner offers to switch that folder.
+3. Click a word to look it up. Press **G** to explain the line and **V** for Episode Prep.
 
 ### Keyboard
 
@@ -89,11 +102,11 @@ The first build downloads JMdict and builds the dictionary (about 50 MB, not sto
 | ← / → | Back / forward 5 s |
 | A / D | Previous / next subtitle line |
 | S | Replay the current line |
-| J / E | Show / hide Japanese / English |
+| J / E | Show / hide the learning-language / your-language line |
 | G | Explain the current line (AI) |
 | V | Episode Prep: vocab and grammar (AI) |
 | P | Hear the pronunciation |
-| [ / ] | Japanese timing −/+ 100 ms (hold Shift for English) |
+| [ / ] | Learning-language timing −/+ 100 ms (hold Shift for your language) |
 | F | Full screen |
 | ⌘C | Copy the selection or current line |
 | Esc | Close the lookup card or side panel |

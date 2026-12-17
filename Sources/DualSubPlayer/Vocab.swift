@@ -11,10 +11,11 @@ import Foundation
 //    candidate's real occurrences, so they are never invented.
 
 struct VocabExample: Codable, Equatable, Hashable {
-    var ja: String
-    var en: String?
-    var start: Double          // cue start in subtitle-file time (the Japanese offset is applied when jumping)
+    var learn: String
+    var support: String?
+    var start: Double          // cue start in subtitle-file time (the learning-language offset is applied when jumping)
     var hit: String? = nil     // grammar examples: the part of the line that shows the pattern
+    enum CodingKeys: String, CodingKey { case learn = "ja", support = "en", start, hit }   // saved lists use ja/en
 }
 
 struct VocabWord: Codable, Equatable, Identifiable {
@@ -99,7 +100,7 @@ enum EpisodeVocab {
 
     // MARK: Cache (~/Library/Application Support/DualSubPlayer/vocab/)
 
-    static func cacheKey(_ video: URL) -> String { AICache.key([video.path, version]) }
+    static func cacheKey(_ video: URL) -> String { AICache.key([video.path, version] + Languages.cacheTag) }
     static func cached(_ video: URL) -> VocabResult? {
         guard let d = AICache.load("vocab", cacheKey(video)) else { return nil }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
@@ -113,19 +114,19 @@ enum EpisodeVocab {
 
     // MARK: Subtitles for any episode (same choice as the player: Japanese .srt sidecar first, then embedded)
 
-    static func loadSubtitles(for video: URL) -> (ja: [Cue], en: [Cue]?) {
+    static func loadSubtitles(for video: URL) -> (learn: [Cue], support: [Cue]?) {
         let listing = (try? FileManager.default.contentsOfDirectory(at: video.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
         let side = SubtitleParser.sidecars(for: video, in: listing)
         lazy var embedded = EmbeddedSubtitle.list(video)
         func track(_ l: SubLang) -> [Cue]? {
             let c = side.filter { $0.lang == l }
-            let pick = (l == .en ? c.first { $0.url.lastPathComponent.lowercased().hasSuffix(".ai.srt") } : nil)
-                ?? c.first { $0.url.pathExtension.lowercased() == (l == .en ? "ass" : "srt") } ?? c.first
+            let pick = (l == .support ? c.first { $0.url.lastPathComponent.lowercased().hasSuffix(".ai.srt") } : nil)
+                ?? c.first { $0.url.pathExtension.lowercased() == (l == .support ? "ass" : "srt") } ?? c.first
             if let pick, let t = try? SubtitleParser.load(url: pick.url, lang: l), !t.cues.isEmpty { return t.cues }
             if let e = embedded.first(where: { $0.lang == l }), let t = try? e.load(from: video), !t.cues.isEmpty { return t.cues }
             return nil
         }
-        return (track(.ja) ?? [], track(.en))
+        return (track(.learn) ?? [], track(.support))
     }
 
     // MARK: Step 1 — local candidates
@@ -145,18 +146,15 @@ enum EpisodeVocab {
     }
     static let wordCountChoices = [5, 10, 15, 20, 25, 30]
 
-    static func instructions(count n: Int) -> String {
-        instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
-            .replacingOccurrences(of: "{LEVEL}", with: Languages.learnerLevel.promptDescription)
-    }
+    static func instructions(count n: Int) -> String { Prompts.fill(instructionsTemplate, count: n) }
 
     private static let instructionsTemplate = """
-    You are an experienced Japanese teacher. A learner ({LEVEL}, still building vocabulary) \
-    is about to watch the episode below with Japanese subtitles and wants a short reading list first: the {N} words that \
+    You are an experienced {LEARN} teacher. A learner ({LEVEL}, still building vocabulary) \
+    is about to watch the episode below with {LEARN} subtitles and wants a short reading list first: the {N} words that \
     will most help them follow THIS episode.
 
-    You get the episode's full Japanese script (cue number, time, text) and a list of candidate words found in it \
-    (dictionary form, reading, how often it appears, whether JMdict marks it common, dictionary glosses, the cues it appears in).
+    You get the episode's full {LEARN} script (cue number, time, text) and a list of candidate words found in it \
+    ({CANDIDATE_FIELDS}).
 
     Pick exactly {N} candidates, ranked best first, by combining:
     - importance to understanding this episode's story, themes, setting or running jokes (words that recur, carry key \
@@ -165,10 +163,10 @@ enum EpisodeVocab {
     Never pick character names or plain grammar words.
 
     For each pick write:
-    - meaning: a short English meaning AS USED IN THIS EPISODE (not the whole dictionary entry).
-    - level: one of N5, N4, N3, N2, N1, or "slang", "dialect", "archaic", "jargon" when that fits better.
-    - note: one short line on why it matters for watching, WITHOUT spoilers: no deaths, twists, outcomes or reveals — \
-    say what kind of scene or topic it comes up in, or a usage tip.
+    - meaning: a short {SUPPORT} meaning AS USED IN THIS EPISODE (not the whole dictionary entry).
+    - level: one of {LEVELS}, or "slang", "dialect", "archaic", "jargon" when that fits better.
+    - note: one short line in {SUPPORT} on why it matters for watching, WITHOUT spoilers: no deaths, twists, outcomes or \
+    reveals — say what kind of scene or topic it comes up in, or a usage tip.
     - examples: 1 or 2 cue numbers taken ONLY from that candidate's cue list, choosing short lines that show the meaning \
     clearly and give away as little of the plot as possible.
     """
@@ -204,11 +202,11 @@ enum EpisodeVocab {
     }
 
     /// The English cue that overlaps a Japanese cue the most.
-    static func english(for cue: Cue, in en: [Cue]?) -> String? {
-        guard let en else { return nil }
+    static func english(for cue: Cue, in support: [Cue]?) -> String? {
+        guard let support else { return nil }
         // Best overlap relative to the longer of the two cues, so long on-screen signs lose to dialogue.
         var best: (Double, Cue)?
-        for c in en where c.end > cue.start - 1 && c.start < cue.end + 1 {
+        for c in support where c.end > cue.start - 1 && c.start < cue.end + 1 {
             let overlap = min(c.end, cue.end) - max(c.start, cue.start)
             let score = overlap / max(0.1, max(c.end - c.start, cue.end - cue.start))
             if overlap > 0, score > (best?.0 ?? 0) { best = (score, c) }
@@ -216,25 +214,25 @@ enum EpisodeVocab {
         return best?.1.text.replacingOccurrences(of: "\n", with: " ")
     }
 
-    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel,
+    static func run(video: URL, learn: [Cue], support: [Cue]?, known: Set<String>, model: String = AI.prepModel,
                     count: Int = EpisodeVocab.wordCount, phase: @escaping @Sendable (String) -> Void) async throws -> VocabResult {
         let t0 = Date()
         let title = video.deletingPathExtension().lastPathComponent
-        guard !ja.isEmpty else { throw Failure(message: "This episode has no Japanese subtitles.") }
-        var cands = Languages.pack.vocabCandidates(ja, known: known, limit: max(90, count * 6), includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true)
+        guard !learn.isEmpty else { throw Failure(message: "This episode has no \(Languages.learningInfo.name) subtitles.") }
+        var cands = Languages.pack.vocabCandidates(learn, known: known, limit: max(90, count * 6), includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true)
         // A small pool is no reason to fail: relax the filters (basic words back in), then use whatever there is.
-        if cands.count < count { cands = Languages.pack.vocabCandidates(ja, known: known, limit: max(90, count * 6), includeBasic: true, hideEasy: true) }
-        let lines = ja.filter { Languages.pack.hasText(clean($0.text)) }.count
+        if cands.count < count { cands = Languages.pack.vocabCandidates(learn, known: known, limit: max(90, count * 6), includeBasic: true, hideEasy: true) }
+        let lines = learn.filter { Languages.pack.hasText(clean($0.text)) }.count
         if cands.isEmpty {
-            let msg = "Found no dictionary words in \(ja.count) Japanese subtitle lines (\(lines) with Japanese text)."
+            let msg = "Found no words in \(learn.count) \(Languages.learningInfo.name) subtitle lines (\(lines) with \(Languages.learningInfo.name) text)."
             Diagnostics.note("vocab: \(msg) video=\(video.lastPathComponent) known=\(known.count) level=\(Languages.learnerLevel.id)")
             throw Failure(message: msg)
         }
         let pick = min(count, cands.count)
-        phase("Found \(cands.count) candidate words in \(ja.count) lines · asking Claude (\(model))…")
+        phase("Found \(cands.count) candidate words in \(learn.count) lines · asking Claude (\(model))…")
 
-        let script = "Episode: \(title)\nFull Japanese script (cue number, time, text):\n" +
-            ja.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
+        let script = "Episode: \(title)\nFull \(Languages.learningInfo.name) script (cue number, time, text):\n" +
+            learn.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
         let list = cands.enumerated().map { (i: Int, c: Candidate) -> String in
             let reading: String = c.reading.map { " (\($0))" } ?? ""
             let level: String = c.level.map { " | \(Languages.pack.levelScaleName ?? "level") \(Languages.pack.levelLabel($0))" } ?? ""
@@ -264,7 +262,7 @@ enum EpisodeVocab {
             var picks = asked.filter { c.cues.contains($0) }
             if picks.isEmpty { picks = Array(c.cues.prefix(1)) }
             let examples = picks.prefix(2).map { i in
-                VocabExample(ja: clean(ja[i].text), en: english(for: ja[i], in: en), start: ja[i].start)
+                VocabExample(learn: clean(learn[i].text), support: english(for: learn[i], in: support), start: learn[i].start)
             }
             let s = { (k: String) in (item[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
             let word = c.forms.contains(s("word")) ? s("word") : c.headword
@@ -291,7 +289,7 @@ enum EpisodeVocab {
             md += w.level.isEmpty ? "\n" : "  `\(w.level)`\n"
             if !w.note.isEmpty { md += "   - \(w.note)\n" }
             for e in w.examples {
-                md += "   - [\(timestamp(e.start))] \(e.ja)" + (e.en.map { " — \($0)" } ?? "") + "\n"
+                md += "   - [\(timestamp(e.start))] \(e.learn)" + (e.support.map { " — \($0)" } ?? "") + "\n"
             }
         }
         if let g = r.grammar, !g.isEmpty {
@@ -301,7 +299,7 @@ enum EpisodeVocab {
                 md += "   - \(p.meaning)\n"
                 if !p.formation.isEmpty { md += "   - Form: \(p.formation)\n" }
                 for e in p.examples {
-                    md += "   - [\(timestamp(e.start))] \(e.ja)" + (e.en.map { " — \($0)" } ?? "") + "\n"
+                    md += "   - [\(timestamp(e.start))] \(e.learn)" + (e.support.map { " — \($0)" } ?? "") + "\n"
                 }
             }
         }
@@ -312,7 +310,7 @@ enum EpisodeVocab {
 // MARK: - Model integration
 
 extension PlayerModel {
-    var hasJapaneseSubs: Bool { !(tracks[.ja]?.cues.isEmpty ?? true) }
+    var hasLearningSubs: Bool { !(tracks[.learn]?.cues.isEmpty ?? true) }
 
     func toggleVocab() { vocabState == nil ? openVocab() : closeVocab() }
 
@@ -321,10 +319,10 @@ extension PlayerModel {
 
     func openVocab(regenerate: Bool = false) {
         guard let item = current else { flash("Open an episode first"); return }
-        guard let ja = tracks[.ja]?.cues, !ja.isEmpty else { flash("This episode has no Japanese subtitles"); return }
+        guard let learn = tracks[.learn]?.cues, !learn.isEmpty else { flash("This episode has no \(Languages.learningInfo.name) subtitles"); return }
         if isPlaying { player.pause() }
         if explainState != nil { closeExplain() }
-        let en = tracks[.en]?.cues, url = item.url
+        let support = tracks[.support]?.cues, url = item.url
         let tab = vocabState?.tab ?? (lastPrepTab == .review && lookedUp.isEmpty ? .vocab : lastPrepTab)
         if !regenerate, let r = EpisodeVocab.cached(url) {
             vocabState = VocabState(video: url, loading: false, result: r, fromCache: true, grammar: r.grammar,
@@ -332,8 +330,8 @@ extension PlayerModel {
                                     grammarModel: r.grammarModel ?? (r.grammar == nil ? nil : r.model),
                                     grammarRequested: r.grammarRequested)
             vocabState?.tab = tab
-            if r.grammar == nil { startGrammar(url: url, ja: ja, en: en) }   // upgrade a vocab-only list
-            startCoverage(url: url, ja: ja, en: en)
+            if r.grammar == nil { startGrammar(url: url, learn: learn, support: support) }   // upgrade a vocab-only list
+            startCoverage(url: url, learn: learn, support: support)
             return
         }
         vocabTask?.cancel()
@@ -343,7 +341,7 @@ extension PlayerModel {
         vocabTask = Task {
             do {
                 let r = try await Task.detached(priority: .userInitiated) {
-                    try await EpisodeVocab.run(video: url, ja: ja, en: en, known: known) { p in
+                    try await EpisodeVocab.run(video: url, learn: learn, support: support, known: known) { p in
                         Task { @MainActor in if self.vocabState?.video == url, self.vocabState?.loading == true { self.vocabState?.phase = p } }
                     }
                 }.value
@@ -359,15 +357,15 @@ extension PlayerModel {
                 if vocabState?.video == url { vocabState?.loading = false; vocabState?.error = error.localizedDescription }
             }
         }
-        startGrammar(url: url, ja: ja, en: en)
-        startCoverage(url: url, ja: ja, en: en)
+        startGrammar(url: url, learn: learn, support: support)
+        startCoverage(url: url, learn: learn, support: support)
     }
 
     /// Builds the All words list and every grammar pattern (local, about a second) in the background.
-    private func startCoverage(url: URL, ja: [Cue], en: [Cue]?) {
+    private func startCoverage(url: URL, learn: [Cue], support: [Cue]?) {
         Task {
             let (w, p) = await Task.detached(priority: .userInitiated) {
-                (EpisodeCoverage.words(ja: ja, en: en), Languages.pack.grammarPatterns(ja, support: en))
+                (EpisodeCoverage.words(learn: learn, support: support), Languages.pack.grammarPatterns(learn, support: support))
             }.value
             guard vocabState?.video == url else { return }
             vocabState?.allWords = w
@@ -376,11 +374,11 @@ extension PlayerModel {
     }
 
     func regenerateGrammar() {
-        guard let st = vocabState, let ja = tracks[.ja]?.cues, current?.url == st.video else { return }
-        startGrammar(url: st.video, ja: ja, en: tracks[.en]?.cues)
+        guard let st = vocabState, let learn = tracks[.learn]?.cues, current?.url == st.video else { return }
+        startGrammar(url: st.video, learn: learn, support: tracks[.support]?.cues)
     }
 
-    private func startGrammar(url: URL, ja: [Cue], en: [Cue]?) {
+    private func startGrammar(url: URL, learn: [Cue], support: [Cue]?) {
         grammarTask?.cancel()
         vocabState?.grammarLoading = true
         vocabState?.grammarError = nil
@@ -389,7 +387,7 @@ extension PlayerModel {
         grammarTask = Task {
             do {
                 let g = try await Task.detached(priority: .userInitiated) {
-                    try await EpisodeGrammar.run(video: url, ja: ja, en: en, known: known)
+                    try await EpisodeGrammar.run(video: url, learn: learn, support: support, known: known)
                 }.value
                 NSLog("DualSub grammar: %d points in %.1fs · %@", g.points.count, g.seconds, g.usage)
                 guard vocabState?.video == url else { return }
@@ -446,7 +444,7 @@ extension PlayerModel {
     }
 
     func jump(to example: VocabExample) {
-        seek(to: max(0, example.start + Double(jaOffsetMs) / 1000 - 0.3))
+        seek(to: max(0, example.start + Double(learnOffsetMs) / 1000 - 0.3))
     }
 
     /// Settings → "Prepare vocab for the next episode": builds it quietly in the background.
@@ -456,11 +454,11 @@ extension PlayerModel {
         guard EpisodeVocab.cached(next) == nil else { return }
         let known = knownWords, knownG = knownGrammar
         Task.detached(priority: .utility) {
-            let (ja, en) = EpisodeVocab.loadSubtitles(for: next)
-            guard !ja.isEmpty else { return }
+            let (learn, support) = EpisodeVocab.loadSubtitles(for: next)
+            guard !learn.isEmpty else { return }
             do {
-                async let g = try? EpisodeGrammar.run(video: next, ja: ja, en: en, known: knownG)
-                var r = try await EpisodeVocab.run(video: next, ja: ja, en: en, known: known) { _ in }
+                async let g = try? EpisodeGrammar.run(video: next, learn: learn, support: support, known: knownG)
+                var r = try await EpisodeVocab.run(video: next, learn: learn, support: support, known: known) { _ in }
                 if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage; r.grammarModel = g.model; r.grammarRequested = g.requested }
                 EpisodeVocab.save(r, for: next)
                 NSLog("DualSub vocab: prepared next episode (%.1fs)", r.seconds)

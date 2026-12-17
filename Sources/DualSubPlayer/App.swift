@@ -42,18 +42,18 @@ struct DualSubPlayerApp: App {
                 Button("Next Video") { model.playAdjacent(1) }.keyboardShortcut(.rightArrow, modifiers: [.command])
             }
             CommandMenu("Subtitles") {
-                Toggle("Show Japanese  (J)", isOn: Binding(get: { model.showJA }, set: { model.showJA = $0 }))
-                Toggle("Show English  (E)", isOn: Binding(get: { model.showEN }, set: { model.showEN = $0 }))
+                Toggle("Show \(Languages.learnName)  (J)", isOn: Binding(get: { model.showLearn }, set: { model.showLearn = $0 }))
+                Toggle("Show \(Languages.supportName)  (E)", isOn: Binding(get: { model.showSupport }, set: { model.showSupport = $0 }))
                 Toggle("Furigana", isOn: $model.showFurigana)
                 Divider()
-                Button("Load Japanese Subtitle…") { model.loadSubtitlePanel(.ja) }
-                Button("Load English Subtitle…") { model.loadSubtitlePanel(.en) }
+                Button("Load \(Languages.learnName) Subtitle…") { model.loadSubtitlePanel(.learn) }
+                Button("Load \(Languages.supportName) Subtitle…") { model.loadSubtitlePanel(.support) }
                 Divider()
-                Button("Japanese Earlier −100 ms  ( [ )") { model.adjustOffset(.ja, by: -100) }
-                Button("Japanese Later +100 ms  ( ] )") { model.adjustOffset(.ja, by: 100) }
-                Button("English Earlier −100 ms  ( ⇧[ )") { model.adjustOffset(.en, by: -100) }
-                Button("English Later +100 ms  ( ⇧] )") { model.adjustOffset(.en, by: 100) }
-                Button("Re-detect Japanese Timing") { model.redetectOffset() }
+                Button("\(Languages.learnName) Earlier −100 ms  ( [ )") { model.adjustOffset(.learn, by: -100) }
+                Button("\(Languages.learnName) Later +100 ms  ( ] )") { model.adjustOffset(.learn, by: 100) }
+                Button("\(Languages.supportName) Earlier −100 ms  ( ⇧[ )") { model.adjustOffset(.support, by: -100) }
+                Button("\(Languages.supportName) Later +100 ms  ( ⇧] )") { model.adjustOffset(.support, by: 100) }
+                Button("Re-detect \(Languages.learnName) Timing") { model.redetectOffset() }
                 Divider()
                 Button("Explain Current Line  (G)") { model.explainCurrentLine() }
                 Button("Episode Prep: Vocab & Grammar  (V)") { model.toggleVocab() }
@@ -170,22 +170,22 @@ enum KeyHandler {
         let chars = event.characters ?? ""
         if ["{", "}"].contains(chars) || (event.modifierFlags.contains(.shift) && ["[", "]"].contains(event.charactersIgnoringModifiers ?? "")) {
             let c = chars == "{" || event.charactersIgnoringModifiers == "[" ? "{" : "}"
-            m.adjustOffset(.en, by: c == "{" ? -100 : 100); return true
+            m.adjustOffset(.support, by: c == "{" ? -100 : 100); return true
         }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "a": m.jumpLine(-1)
         case "d": m.jumpLine(1)
         case "s": m.replayLine()
-        case "j": m.showJA.toggle(); m.flash(m.showJA ? "Japanese on" : "Japanese off")
-        case "e": m.showEN.toggle(); m.flash(m.showEN ? "English on" : "English off")
+        case "j": m.showLearn.toggle(); m.flash(m.showLearn ? "\(Languages.learnName) on" : "\(Languages.learnName) off")
+        case "e": m.showSupport.toggle(); m.flash(m.showSupport ? "\(Languages.supportName) on" : "\(Languages.supportName) off")
         case "f": m.toggleFullScreen()
         case "g": m.explainState == nil ? m.explainCurrentLine() : m.closeExplain()
         case "v": m.toggleVocab()
         case "p": m.speakCurrent()
-        case "[": m.adjustOffset(.ja, by: -100)
-        case "]": m.adjustOffset(.ja, by: 100)
-        case "{": m.adjustOffset(.en, by: -100)
-        case "}": m.adjustOffset(.en, by: 100)
+        case "[": m.adjustOffset(.learn, by: -100)
+        case "]": m.adjustOffset(.learn, by: 100)
+        case "{": m.adjustOffset(.support, by: -100)
+        case "}": m.adjustOffset(.support, by: 100)
         default: return false
         }
         return true
@@ -242,10 +242,10 @@ enum CommandLineTool {
                     let side = SubtitleParser.sidecars(for: url, in: listing)
                     func track(_ l: SubLang) -> SubtitleTrack? {
                         let c = side.filter { $0.lang == l }
-                        let pick = c.first { $0.url.pathExtension == (l == .en ? "ass" : "srt") } ?? c.first
+                        let pick = c.first { $0.url.pathExtension == (l == .support ? "ass" : "srt") } ?? c.first
                         return pick.flatMap { try? SubtitleParser.load(url: $0.url, lang: l) }
                     }
-                    let ja = track(.ja), en = track(.en)
+                    let learn = track(.learn), support = track(.support)
                     var line = url.lastPathComponent.prefix(36) + ": "
                     do {
                         // Use the cached MP4 if there is one; otherwise remux to a temp file and delete it.
@@ -258,11 +258,11 @@ enum CommandLineTool {
                         }
                         defer { if let temp { try? FileManager.default.removeItem(at: temp) } }
                         let env = try await Aligner.envelope(of: playable)
-                        if let ja, let e = Aligner.alignToAudio(ja.cues, envelope: env) { line += "JA→audio \(e)  " }
-                        if let en, let e = Aligner.alignToAudio(en.cues, envelope: env) { line += "EN→audio \(e)  " }
-                        if let ja { line += "\n    DECISION: \(Aligner.decideJapaneseOffset(ja: ja.cues, en: en?.cues, envelope: env).note)\n    " }
+                        if let learn, let e = Aligner.alignToAudio(learn.cues, envelope: env) { line += "JA→audio \(e)  " }
+                        if let support, let e = Aligner.alignToAudio(support.cues, envelope: env) { line += "EN→audio \(e)  " }
+                        if let learn { line += "\n    DECISION: \(Aligner.decideLearningOffset(learn: learn.cues, support: support?.cues, envelope: env).note)\n    " }
                     } catch { line += "audio error \(error)  " }
-                    if let ja, let en, let e = Aligner.alignToTrack(ja.cues, reference: en.cues) { line += "JA→EN \(e)" }
+                    if let learn, let support, let e = Aligner.alignToTrack(learn.cues, reference: support.cues) { line += "JA→EN \(e)" }
                     print(line)
                 }
                 sem.signal()
@@ -276,11 +276,11 @@ enum CommandLineTool {
                 do {
                     if args[1] == "--translate" {
                         let url = URL(fileURLWithPath: args[2])
-                        let jaURL = url.deletingPathExtension().appendingPathExtension("ja.srt")
-                        let ja = try SubtitleParser.load(url: jaURL, lang: .ja)
+                        let learnURL = url.deletingPathExtension().appendingPathExtension("ja.srt")
+                        let learn = try SubtitleParser.load(url: learnURL, lang: .learn)
                         let start = Date()
-                        let out = try await EpisodeTranslation.run(video: url, ja: ja.cues) { done, u in
-                            print("progress \(done)/\(ja.cues.count) \(u.summary)")
+                        let out = try await EpisodeTranslation.run(video: url, learn: learn.cues) { done, u in
+                            print("progress \(done)/\(learn.cues.count) \(u.summary)")
                         }
                         print("wrote \(out.path) in \(Int(Date().timeIntervalSince(start)))s")
                     } else {
@@ -301,12 +301,12 @@ enum CommandLineTool {
         case "--coverage":
             // --coverage video.mkv: the All words and every-pattern lists (local, no AI), with timing.
             let url = URL(fileURLWithPath: args[2])
-            let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
+            let (learn, support) = EpisodeVocab.loadSubtitles(for: url)
             let t0 = Date()
-            let words = EpisodeCoverage.words(ja: ja, en: en)
+            let words = EpisodeCoverage.words(learn: learn, support: support)
             let t1 = Date()
-            let pats = Languages.pack.grammarPatterns(ja, support: en)
-            print(String(format: "%d Japanese lines · %d words (%.2f s) · %d patterns (%.2f s) · level %@", ja.count, words.count,
+            let pats = Languages.pack.grammarPatterns(learn, support: support)
+            print(String(format: "%d \(Languages.learnName) lines · %d words (%.2f s) · %d patterns (%.2f s) · level %@", learn.count, words.count,
                          t1.timeIntervalSince(t0), pats.count, Date().timeIntervalSince(t1), Languages.learnerLevel.id))
             let byLevel = Dictionary(grouping: words, by: { Languages.pack.levelLabel($0.level) ?? "not on level lists" }).mapValues(\.count)
             print("Levels: " + byLevel.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") +
@@ -315,22 +315,22 @@ enum CommandLineTool {
                 print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  \(Languages.pack.levelLabel(w.level) ?? "-")  ×\(w.count)  \(w.gloss)")
             }
             print("patterns:")
-            for p in pats { print("  ×\(p.count)  \(p.label)  — \(p.examples.first.map { "\($0.ja) [\($0.hit ?? "")]" } ?? "")") }
+            for p in pats { print("  ×\(p.count)  \(p.label)  — \(p.examples.first.map { "\($0.learn) [\($0.hit ?? "")]" } ?? "")") }
             exit(0)
         case "--vocab":
             // --vocab video.mkv [--fresh]: build (or show the saved) episode vocab + grammar and print it.
             let sem = DispatchSemaphore(value: 0)
             Task.detached {
                 let url = URL(fileURLWithPath: args[2])
-                let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
+                let (learn, support) = EpisodeVocab.loadSubtitles(for: url)
                 var cached = args.contains("--fresh") ? nil : EpisodeVocab.cached(url)
                 if let c = cached, c.grammar != nil { print("(saved)\n" + EpisodeVocab.markdown(c)); sem.signal(); return }
-                print("subtitles: \(ja.count) Japanese, \(en?.count ?? 0) English cues")
-                print("grammar pre-scan: " + Languages.pack.grammarPreScan(ja).prefix(15).map { "\($0.label.components(separatedBy: " ").first!)×\($0.count)" }.joined(separator: " "))
+                print("subtitles: \(learn.count) \(Languages.learnName), \(support?.count ?? 0) \(Languages.supportName) cues")
+                print("grammar pre-scan: " + Languages.pack.grammarPreScan(learn).prefix(15).map { "\($0.label.components(separatedBy: " ").first!)×\($0.count)" }.joined(separator: " "))
                 do {
                     let t0 = Date()
-                    async let g = EpisodeGrammar.run(video: url, ja: ja, en: en, known: EpisodeGrammar.knownGrammar())
-                    if cached == nil { cached = try await EpisodeVocab.run(video: url, ja: ja, en: en, known: EpisodeVocab.knownWords()) { print($0) } }
+                    async let g = EpisodeGrammar.run(video: url, learn: learn, support: support, known: EpisodeGrammar.knownGrammar())
+                    if cached == nil { cached = try await EpisodeVocab.run(video: url, learn: learn, support: support, known: EpisodeVocab.knownWords()) { print($0) } }
                     let gr = try await g
                     var r = cached!
                     r.grammar = gr.points; r.grammarSeconds = gr.seconds; r.grammarUsage = gr.usage
@@ -346,11 +346,11 @@ enum CommandLineTool {
             // --baseline video: deterministic dump of everything local (subtitles, tokens, lookups, readings, levels,
             // candidates, patterns) to compare behaviour before and after a refactor.
             let url = URL(fileURLWithPath: args[2])
-            let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
-            print("cues \(ja.count) / \(en?.count ?? -1)")
-            for c in ja { print("L \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
-            for c in (en ?? []).prefix(400) { print("S \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
-            for c in ja.prefix(120) {
+            let (learn, support) = EpisodeVocab.loadSubtitles(for: url)
+            print("cues \(learn.count) / \(support?.count ?? -1)")
+            for c in learn { print("L \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
+            for c in (support ?? []).prefix(400) { print("S \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
+            for c in learn.prefix(120) {
                 let line = EpisodeVocab.clean(c.text)
                 let toks = Languages.pack.tokenize(line)
                 print("T " + toks.map { $0.text + ($0.isWord ? "" : "~") }.joined(separator: "|"))
@@ -361,11 +361,11 @@ enum CommandLineTool {
                 }
                 print("R \(Languages.pack.reading(of: line) ?? "-")")
             }
-            for w in EpisodeCoverage.words(ja: ja, en: en) { print("W \(w.word) \(w.reading ?? "") \(w.level ?? 0) \(w.count) \(w.gloss)") }
-            for p in Languages.pack.grammarPatterns(ja, support: en) { print("P \(p.label) \(p.count) \(p.examples.map { $0.hit ?? "" })") }
-            for c in Languages.pack.vocabCandidates(ja, known: EpisodeVocab.knownWords(), limit: 150, includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true) { print("C \(c.headword) \(c.count) \(c.level ?? 0) \(c.cues.prefix(5))") }
-            for c in Languages.pack.vocabCandidates(ja, known: [], limit: 150, includeBasic: true, hideEasy: true) { print("B \(c.headword) \(c.count)") }
-            for g in Languages.pack.grammarPreScan(ja) { print("G \(g.label) \(g.count)") }
+            for w in EpisodeCoverage.words(learn: learn, support: support) { print("W \(w.word) \(w.reading ?? "") \(w.level ?? 0) \(w.count) \(w.gloss)") }
+            for p in Languages.pack.grammarPatterns(learn, support: support) { print("P \(p.label) \(p.count) \(p.examples.map { $0.hit ?? "" })") }
+            for c in Languages.pack.vocabCandidates(learn, known: EpisodeVocab.knownWords(), limit: 150, includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true) { print("C \(c.headword) \(c.count) \(c.level ?? 0) \(c.cues.prefix(5))") }
+            for c in Languages.pack.vocabCandidates(learn, known: [], limit: 150, includeBasic: true, hideEasy: true) { print("B \(c.headword) \(c.count)") }
+            for g in Languages.pack.grammarPreScan(learn) { print("G \(g.label) \(g.count)") }
             exit(0)
         case "--embedded":
             let url = URL(fileURLWithPath: args[2])

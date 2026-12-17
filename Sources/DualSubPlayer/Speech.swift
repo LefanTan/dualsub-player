@@ -50,6 +50,13 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
         return "\(v.name) · \(q)"
     }
 
+    /// All installed Apple voices for the learning language, best first.
+    static func systemVoices() -> [AVSpeechSynthesisVoice] {
+        let code = Languages.learning
+        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(code + "-") || $0.language == code }
+            .sorted { $0.quality.rawValue != $1.quality.rawValue ? $0.quality.rawValue > $1.quality.rawValue : $0.name < $1.name }
+    }
+
     static var hasGoodVoice: Bool { (bestVoice()?.quality.rawValue ?? 0) >= AVSpeechSynthesisVoiceQuality.enhanced.rawValue }
 
     /// Speaks `reading` when given (kana, so kanji are never misread), else `text`. Pauses the video.
@@ -105,9 +112,9 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
               ProcessInfo.processInfo.environment["DUALSUB_SELFTEST"] == nil else { return }
         if case .downloading = Voicevox.shared.state { return }
         let a = NSAlert()
-        a.messageText = "Use a natural Japanese voice?"
+        a.messageText = "Use a natural \(Languages.learnName) voice?"
         a.informativeText = """
-        This Mac only has Apple's basic Japanese voice. DualSub can download VOICEVOX, a free Japanese voice engine \
+        This Mac only has Apple's basic \(Languages.learnName) voice. DualSub can download VOICEVOX, a free \(Languages.learnName) voice engine \
         that runs on your Mac and sounds much more natural (about \(Voicevox.totalDownloadMB) MB from github.com/VOICEVOX and \
         the Open JTalk dictionary; saved in Application Support, removable in Settings).
 
@@ -180,18 +187,18 @@ extension PlayerModel {
             Speech.shared.speak(selectedText)
         } else if let line = explainState?.line {
             Speech.shared.speak(line)
-        } else if let line = jaLine ?? lastJaLineForSpeech {
+        } else if let line = learnLine ?? lastJaLineForSpeech {
             Speech.shared.speak(line)
         } else {
-            flash("No Japanese line to speak")
+            flash("No \(Languages.learnName) line to speak")
         }
     }
 
-    private var lastJaLineForSpeech: String? { tracks[.ja]?.cues.last(where: { $0.start <= time - Double(jaOffsetMs) / 1000 })?.text }
+    private var lastJaLineForSpeech: String? { tracks[.learn]?.cues.last(where: { $0.start <= time - Double(learnOffsetMs) / 1000 })?.text }
 
     /// The Japanese cue whose text is `line` (or contains it).
     func cue(for line: String) -> Cue? {
-        guard let cues = tracks[.ja]?.cues else { return nil }
+        guard let cues = tracks[.learn]?.cues else { return nil }
         return cues.first(where: { $0.text == line }) ?? cues.first(where: { $0.text.contains(line) || line.contains($0.text) })
     }
 
@@ -200,7 +207,7 @@ extension PlayerModel {
         guard let c = cue(for: line) else { flash("Couldn't find this line in the episode"); return }
         Speech.shared.stop()
         let back = time
-        let off = Double(jaOffsetMs) / 1000
+        let off = Double(learnOffsetMs) / 1000
         let token = UUID()
         originalClipToken = token
         seek(to: max(0, c.start + off - 0.15))

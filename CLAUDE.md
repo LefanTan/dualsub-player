@@ -1,7 +1,8 @@
 # DualSub Player: project memory
 
-A native macOS (14+) dual-subtitle video player for learning Japanese: Japanese + English subtitles together,
-click-to-lookup (JMdict, JLPT levels), AI Explain and Episode Prep (Claude), pronunciation (VOICEVOX / Apple voices).
+A native macOS (14+) dual-subtitle video player for learning any language: learning-language + your-language
+subtitles together, click-to-lookup, AI Explain and Episode Prep (Claude), pronunciation (Apple voices). Japanese has
+a full language pack (JMdict, JLPT levels, furigana, VOICEVOX); other languages use the generic pack.
 Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the README says so and must keep saying so.
 
 ## Build, install, run
@@ -15,10 +16,13 @@ Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the
 ## Tests and checks
 
 - `python3 scripts/check-tooltips.py`: every control has a `.help` tooltip. Must pass.
+- `--baseline <video>`: deterministic dump of everything the app computes locally for an episode (lines, tokens,
+  lookups, readings, levels, Episode Prep pools, grammar). Diff before/after refactors.
 - Self-tests run the debug app on a video and log to `<png>.log`:
   `DUALSUB_NO_ALIGN=1 DUALSUB_OPEN=<video> DUALSUB_SELFTEST=<out.png> DUALSUB_SEEK=10 .build/debug/DualSubPlayer`
   (key, lookup-dismiss, speech, arrow, play-original regressions). Add one of:
   `DUALSUB_TEST_UI=1` (shortcuts + toolbar tooltips), `DUALSUB_TEST_PREP=1` (Episode Prep tabs, small pool),
+  `DUALSUB_TEST_LANG=1` (on a Spanish folder: detection banner, roles, lookup, prompts, voice, Episode Prep),
   `DUALSUB_TEST_VOCAB=1`, `DUALSUB_TEST_VOICE=1`; `DUALSUB_AI_MOCK=1` avoids real AI calls (mock answers are never cached).
 - Command line: `--coverage <video>` (All words / patterns, no AI), `--vocab <video> [--fresh]` (real AI, saves the list).
 - Use a demo clip, not the owner's episodes, for self-tests: debug runs share caches in Application Support.
@@ -34,6 +38,23 @@ Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the
 - Third-party data keeps its license and credit in the README: JMdict (CC BY-SA 4.0), JLPT lists (Jonathan Waller,
   CC BY, via Open Anki JLPT Decks, MIT), VOICEVOX (voice terms, downloaded on demand, never bundled).
 - Never commit secrets, API keys, personal paths or the owner's name/computer name.
+
+## Rules for new features (language-neutral)
+
+- Never hard-code Japanese, `ja`/`en`, JLPT, furigana, kana/kanji checks or voice names in feature code. Ask
+  `Languages.pack` (tokenizer, dictionary, readings, levels, voice, prompt values) and put anything language-specific
+  in a pack under `Sources/DualSubPlayer/Languages/`. See `docs/multi-language.md`.
+- UI text names the languages through `Languages.learnName` / `Languages.supportName` (or "the learning language",
+  "your language"), never a fixed language.
+- Every AI prompt is a template filled by `Prompts.fill` ({LEARN}, {SUPPORT}, {LEVEL}, pack slots); no language names
+  in prompt text.
+- Anything saved per learner is keyed by language code (`Languages.key("…")`); AI caches include `Languages.cacheTag`.
+- Features hide cleanly when a pack part is missing (no dictionary, no readings, no levels, no natural voice).
+- Japanese must keep behaving identically: run `--baseline <video>` on a few episodes before and after a change that
+  touches language code and diff the output.
+- Self-tests run against at least two languages: the Japanese demo clip and a non-Japanese folder with
+  `DUALSUB_TEST_LANG=1` (the demo video with `<name>.es.srt` + `<name>.en.srt` written for the test).
+- Settings screenshots: `DUALSUB_SETTINGS_SHOTS=<dir>` writes `settings-<tab>.png` for every tab.
 
 ## Landing page and release
 

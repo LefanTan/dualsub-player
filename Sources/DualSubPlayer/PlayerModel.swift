@@ -9,8 +9,8 @@ struct VideoItem: Identifiable, Hashable {
     var url: URL
     var name: String { url.deletingPathExtension().lastPathComponent }
     var sidecars: [SubtitleParser.Sidecar]
-    var hasJA: Bool { sidecars.contains { $0.lang == .ja } }
-    var hasEN: Bool { sidecars.contains { $0.lang == .en } }
+    var hasLearn: Bool { sidecars.contains { $0.lang == .learn } }
+    var hasSupport: Bool { sidecars.contains { $0.lang == .support } }
 }
 
 /// Where a language's subtitles currently come from.
@@ -55,10 +55,10 @@ final class PlayerModel: ObservableObject {
 
     // Subtitles
     @Published var tracks: [SubLang: SubtitleTrack] = [:]
-    @Published var sources: [SubLang: SubtitleSource] = [.ja: .none, .en: .none]
+    @Published var sources: [SubLang: SubtitleSource] = [.learn: .none, .support: .none]
     @Published var embedded: [EmbeddedSubtitle] = []
-    @Published var jaLine: String?
-    @Published var enLine: String?
+    @Published var learnLine: String?
+    @Published var supportLine: String?
 
     // Lookup
     @Published var selection: Selection?
@@ -67,16 +67,16 @@ final class PlayerModel: ObservableObject {
     @Published var showFurigana = false
 
     // Settings (persisted)
-    @AppStorage("showJA") var showJA = true { willSet { objectWillChange.send() } }
-    @AppStorage("showEN") var showEN = true { willSet { objectWillChange.send() } }
+    @AppStorage("showJA") var showLearn = true { willSet { objectWillChange.send() } }
+    @AppStorage("showEN") var showSupport = true { willSet { objectWillChange.send() } }
     // Timing offsets are per video (saved in UserDefaults "offsets").
-    @Published var jaOffsetMs = 0
-    @Published var enOffsetMs = 0
+    @Published var learnOffsetMs = 0
+    @Published var supportOffsetMs = 0
     @Published var offsetNote: String?          // e.g. "Auto-aligned −1.20 s"
     @Published var isAligning = false
     @AppStorage("autoAlign") var autoAlign = true { willSet { objectWillChange.send() } }
-    @AppStorage("jaFontSize") var jaFontSize = 30.0 { willSet { objectWillChange.send() } }
-    @AppStorage("enFontSize") var enFontSize = 17.0 { willSet { objectWillChange.send() } }
+    @AppStorage("jaFontSize") var learnFontSize = 30.0 { willSet { objectWillChange.send() } }
+    @AppStorage("enFontSize") var supportFontSize = 17.0 { willSet { objectWillChange.send() } }
     @AppStorage("pauseOnHover") var pauseOnHover = true { willSet { objectWillChange.send() } }
     @AppStorage("lookupOnHover") var lookupOnHover = false { willSet { objectWillChange.send() } }
     @AppStorage("autoplayNext") var autoplayNext = true { willSet { objectWillChange.send() } }
@@ -105,7 +105,7 @@ final class PlayerModel: ObservableObject {
     var grammarTask: Task<Void, Never>?
     @Published var knownGrammar: Set<String> = EpisodeGrammar.knownGrammar()
     var originalClipToken: UUID?
-    private(set) var lastJaLine: String?
+    private(set) var lastLearnLine: String?
 
     private var timeObserver: Any?
     private var cancellables: Set<AnyCancellable> = []
@@ -169,6 +169,16 @@ final class PlayerModel: ObservableObject {
         let listing = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         let vids = listing.filter { Self.videoExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        // This folder's language pair (its own, else the app default), then a suggestion when its subtitle files
+        // are named for another language.
+        Languages.folderPair = Languages.pair(forFolder: folder.path)
+        knownWords = EpisodeVocab.knownWords()
+        languageSuggestion = nil
+        if Languages.folderPair == nil {
+            let found = Languages.detect(fileNames: listing.map(\.lastPathComponent),
+                                         videoBases: vids.map { $0.deletingPathExtension().lastPathComponent })
+            languageSuggestion = Languages.suggestion(found: found, current: Languages.currentPair)
+        }
         self.folder = folder
         self.videos = vids.map { VideoItem(url: $0, sidecars: SubtitleParser.sidecars(for: $0, in: listing)) }
         UserDefaults.standard.set(folder.path, forKey: "lastFolder")
@@ -177,6 +187,43 @@ final class PlayerModel: ObservableObject {
         } else if videos.isEmpty {
             errorMessage = "No videos found in \(folder.lastPathComponent)"
         }
+    }
+
+    // MARK: - Language pair
+
+    /// A detected language pair for this folder, shown as a banner until accepted or dismissed.
+    @Published var languageSuggestion: Languages.Pair?
+
+    /// Embedded subtitle and audio track languages of the playing video, when the folder has no pair of its own
+    /// and none of them is the learning language.
+    func suggestFromTracks(_ tags: [String]) {
+        guard let folder, Languages.pair(forFolder: folder.path) == nil, languageSuggestion == nil else { return }
+        var counts: [String: Int] = [:]
+        for c in tags.compactMap(Languages.code(forTag:)) { counts[c, default: 0] += 1 }
+        let found = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        languageSuggestion = Languages.suggestion(found: found, current: Languages.currentPair)
+    }
+
+    /// Uses `pair` for the open folder (nil: the app default) and reloads it with the new roles.
+    func setFolderPair(_ pair: Languages.Pair?) {
+        languageSuggestion = nil
+        guard let folder else { return }
+        Languages.setPair(pair, forFolder: folder.path)
+        objectWillChange.send()
+        open(folder: folder, select: current?.url, autoplay: false)
+    }
+
+    /// After the default pair changes in Settings: reload what depends on it.
+    func languagesChanged() {
+        knownWords = EpisodeVocab.knownWords()
+        objectWillChange.send()
+        if let folder { open(folder: folder, select: current?.url, autoplay: false) }
+    }
+
+    /// Keeps the default pair for this folder and stops suggesting.
+    func dismissLanguageSuggestion() {
+        languageSuggestion = nil
+        if let folder { Languages.setPair(Languages.defaultPair, forFolder: folder.path) }
     }
 
     func playAdjacent(_ delta: Int) {
@@ -195,8 +242,8 @@ final class PlayerModel: ObservableObject {
         closeExplain()
         closeVocab()
         player.replaceCurrentItem(with: nil)
-        tracks = [:]; sources = [.ja: .none, .en: .none]; embedded = []
-        jaLine = nil; enLine = nil; time = 0; duration = 0
+        tracks = [:]; sources = [.learn: .none, .support: .none]; embedded = []
+        learnLine = nil; supportLine = nil; time = 0; duration = 0
         loadOffsets(for: item.url)
         let token = UUID()
         loadToken = token
@@ -206,17 +253,19 @@ final class PlayerModel: ObservableObject {
             let candidates = item.sidecars.filter { $0.lang == lang }
             // Prefer .ass for English (styled, filterable), .srt otherwise
             // English: prefer an AI translation (<name>.en.ai.srt), then styled .ass; Japanese: .srt.
-            let pick = (lang == .en ? candidates.first { $0.url.lastPathComponent.lowercased().hasSuffix(".ai.srt") } : nil)
-                ?? candidates.first { $0.url.pathExtension.lowercased() == (lang == .en ? "ass" : "srt") } ?? candidates.first
+            let pick = (lang == .support ? candidates.first { $0.url.lastPathComponent.lowercased().hasSuffix(".ai.srt") } : nil)
+                ?? candidates.first { $0.url.pathExtension.lowercased() == (lang == .support ? "ass" : "srt") } ?? candidates.first
             if let pick { setSource(.file(pick.url), for: lang) }
         }
         // Embedded tracks, as a fallback.
         let url = item.url
         Task.detached(priority: .userInitiated) {
             let list = EmbeddedSubtitle.list(url)
+            let audio = EmbeddedSubtitle.audioLanguages(url)
             await MainActor.run {
                 guard self.loadToken == token else { return }
                 self.embedded = list
+                self.suggestFromTracks(list.map(\.language) + audio)
                 for lang in SubLang.allCases where self.sources[lang] == SubtitleSource.none {
                     if let e = list.first(where: { $0.lang == lang }) { self.setSource(.embedded(e.trackNumber), for: lang) }
                 }
@@ -248,8 +297,8 @@ final class PlayerModel: ObservableObject {
                 // Warm the cache for the next episode in the background.
                 self.prepareNext(after: item)
                 self.prepareVocabForNext(after: item)
-                if self.autoAlign, self.savedOffsets(for: url) == nil, ProcessInfo.processInfo.environment["DUALSUB_NO_ALIGN"] == nil { self.autoAlignJapanese(playable: playable, token: token) }
-                if self.autoTranslate, item.hasJA, !FileManager.default.fileExists(atPath: EpisodeTranslation.outputURL(for: url).path) {
+                if self.autoAlign, self.savedOffsets(for: url) == nil, ProcessInfo.processInfo.environment["DUALSUB_NO_ALIGN"] == nil { self.autoAlignLearning(playable: playable, token: token) }
+                if self.autoTranslate, item.hasLearn, !FileManager.default.fileExists(atPath: EpisodeTranslation.outputURL(for: url).path) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         if self.loadToken == token, self.translation == nil { self.translateEpisode() }
                     }
@@ -306,7 +355,7 @@ final class PlayerModel: ObservableObject {
     func loadSubtitle(url: URL, lang: SubLang?) {
         var l = lang
         if l == nil, let t = try? SubtitleParser.load(url: url, lang: nil) { l = SubtitleParser.guessLanguage(t) }
-        setSource(.file(url), for: l ?? .en)
+        setSource(.file(url), for: l ?? .support)
     }
 
     func availableSources(_ lang: SubLang) -> [(SubtitleSource, String)] {
@@ -329,25 +378,25 @@ final class PlayerModel: ObservableObject {
     }
 
     /// An AI translation uses the Japanese cue timings, so it follows the Japanese offset too.
-    var enEffectiveOffset: Double {
-        var ms = enOffsetMs
-        if case .file(let u) = sources[.en] ?? .none, u.lastPathComponent.lowercased().hasSuffix(".ai.srt") { ms += jaOffsetMs }
+    var supportEffectiveOffset: Double {
+        var ms = supportOffsetMs
+        if case .file(let u) = sources[.support] ?? .none, u.lastPathComponent.lowercased().hasSuffix(".ai.srt") { ms += learnOffsetMs }
         return Double(ms) / 1000
     }
 
     func refreshLines() {
-        let ja = tracks[.ja]?.text(at: time - Double(jaOffsetMs) / 1000)
-        let en = tracks[.en]?.text(at: time - enEffectiveOffset)
-        if let ja { lastJaLine = ja }
-        if ja != jaLine { jaLine = ja }
-        if en != enLine { enLine = en }
+        let learn = tracks[.learn]?.text(at: time - Double(learnOffsetMs) / 1000)
+        let support = tracks[.support]?.text(at: time - supportEffectiveOffset)
+        if let learn { lastLearnLine = learn }
+        if learn != learnLine { learnLine = learn }
+        if support != supportLine { supportLine = support }
     }
 
     /// The track used for A/D/S navigation: Japanese when visible, else English.
     private var navTrack: (SubtitleTrack, Double)? {
-        if showJA, let t = tracks[.ja], !t.cues.isEmpty { return (t, Double(jaOffsetMs) / 1000) }
-        if let t = tracks[.en], !t.cues.isEmpty { return (t, enEffectiveOffset) }
-        if let t = tracks[.ja], !t.cues.isEmpty { return (t, Double(jaOffsetMs) / 1000) }
+        if showLearn, let t = tracks[.learn], !t.cues.isEmpty { return (t, Double(learnOffsetMs) / 1000) }
+        if let t = tracks[.support], !t.cues.isEmpty { return (t, supportEffectiveOffset) }
+        if let t = tracks[.learn], !t.cues.isEmpty { return (t, Double(learnOffsetMs) / 1000) }
         return nil
     }
 
@@ -395,18 +444,18 @@ final class PlayerModel: ObservableObject {
     }
 
     func adjustOffset(_ lang: SubLang, by ms: Int) {
-        setOffset(lang, (lang == .ja ? jaOffsetMs : enOffsetMs) + ms, source: "manual")
-        let v = Double(lang == .ja ? jaOffsetMs : enOffsetMs) / 1000
+        setOffset(lang, (lang == .learn ? learnOffsetMs : supportOffsetMs) + ms, source: "manual")
+        let v = Double(lang == .learn ? learnOffsetMs : supportOffsetMs) / 1000
         flash(String(format: "%@ timing %@%.1f s", lang.label, v > 0 ? "+" : (v < 0 ? "−" : "±"), abs(v)))
     }
 
     func setOffset(_ lang: SubLang, _ ms: Int, source: String) {
-        if lang == .ja { jaOffsetMs = ms } else { enOffsetMs = ms }
+        if lang == .learn { learnOffsetMs = ms } else { supportOffsetMs = ms }
         if source == "manual" { offsetNote = nil }
         refreshLines()
         guard let current else { return }
         var all = UserDefaults.standard.dictionary(forKey: "offsets") ?? [:]
-        all[current.url.path] = ["ja": jaOffsetMs, "en": enOffsetMs, "source": source, "note": offsetNote ?? ""]
+        all[current.url.path] = ["ja": learnOffsetMs, "en": supportOffsetMs, "source": source, "note": offsetNote ?? ""]
         UserDefaults.standard.set(all, forKey: "offsets")
     }
 
@@ -416,8 +465,8 @@ final class PlayerModel: ObservableObject {
 
     private func loadOffsets(for url: URL) {
         let saved = savedOffsets(for: url)
-        jaOffsetMs = saved?["ja"] as? Int ?? 0
-        enOffsetMs = saved?["en"] as? Int ?? 0
+        learnOffsetMs = saved?["ja"] as? Int ?? 0
+        supportOffsetMs = saved?["en"] as? Int ?? 0
         let note = saved?["note"] as? String ?? ""
         offsetNote = note.isEmpty ? nil : note
     }
@@ -428,37 +477,37 @@ final class PlayerModel: ObservableObject {
         let token = loadToken
         Task {
             guard let playable = try? await Remuxer.playableURL(for: current.url, progress: { _ in }) else { return }
-            self.autoAlignJapanese(playable: playable, token: token, force: true)
+            self.autoAlignLearning(playable: playable, token: token, force: true)
         }
     }
 
     /// Estimates how far the Japanese subtitles are off, using the speech in the audio and,
     /// when available, the English subtitles. Applies it only when the evidence agrees.
-    func autoAlignJapanese(playable: URL, token: UUID, force: Bool = false) {
-        guard let ja = tracks[.ja]?.cues, !ja.isEmpty else {
+    func autoAlignLearning(playable: URL, token: UUID, force: Bool = false) {
+        guard let learn = tracks[.learn]?.cues, !learn.isEmpty else {
             // Japanese may still be loading (embedded); try again shortly.
             if !force { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self, self.loadToken == token, self.tracks[.ja] != nil else { return }
-                self.autoAlignJapanese(playable: playable, token: token, force: true)
+                guard let self, self.loadToken == token, self.tracks[.learn] != nil else { return }
+                self.autoAlignLearning(playable: playable, token: token, force: true)
             } }
             return
         }
-        let en = tracks[.en]?.cues
+        let support = tracks[.support]?.cues
         isAligning = true
         Task.detached(priority: .utility) {
             let env = (try? await Aligner.envelope(of: playable)) ?? []
-            let decision = Aligner.decideJapaneseOffset(ja: ja, en: en, envelope: env)
+            let decision = Aligner.decideLearningOffset(learn: learn, support: support, envelope: env)
             await MainActor.run {
                 self.isAligning = false
                 guard self.loadToken == token else { return }
                 NSLog("DualSub align: \(decision.log)")
                 if let ms = decision.offsetMs {
                     self.offsetNote = decision.note
-                    self.setOffset(.ja, ms, source: "auto")
+                    self.setOffset(.learn, ms, source: "auto")
                     if ms != 0 { self.flash(decision.note) }
                 } else {
                     self.offsetNote = decision.note
-                    self.setOffset(.ja, self.jaOffsetMs, source: "auto")
+                    self.setOffset(.learn, self.learnOffsetMs, source: "auto")
                     if force { self.flash(decision.note) }
                 }
             }
@@ -558,17 +607,19 @@ final class PlayerModel: ObservableObject {
     }
 
     func copyCurrentLine() {
-        let text = [jaLine, enLine].compactMap { $0 }.joined(separator: "\n")
+        let text = [learnLine, supportLine].compactMap { $0 }.joined(separator: "\n")
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         flash("Copied line")
     }
 
-    func openJisho(_ text: String) {
-        var c = URLComponents(string: "https://jisho.org/search/")!
-        c.path += text
-        if let url = c.url { NSWorkspace.shared.open(url) }
+    /// Opens the learning language's online dictionary (jisho.org for Japanese, Wiktionary otherwise) on `text`.
+    func openWebDictionary(_ text: String) {
+        let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let esc = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))),
+              let url = URL(string: Languages.pack.webDictionary.url + esc) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @Published var toast: String?

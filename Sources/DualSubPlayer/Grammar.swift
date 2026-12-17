@@ -29,30 +29,25 @@ enum EpisodeGrammar {
     }
     static let pointCountChoices = [5, 8, 10, 12, 15, 20]
 
-    static func instructions(count n: Int) -> String {
-        instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
-            .replacingOccurrences(of: "{LEVEL}", with: Languages.learnerLevel.promptDescription)
-    }
+    static func instructions(count n: Int) -> String { Prompts.fill(instructionsTemplate, count: n) }
 
     private static let instructionsTemplate = """
-    You are an experienced Japanese teacher. A learner ({LEVEL}) is about to watch the \
-    episode below with Japanese subtitles. Besides vocabulary, the grammar of real dialogue often loses them. \
+    You are an experienced {LEARN} teacher. A learner ({LEVEL}) is about to watch the \
+    episode below with {LEARN} subtitles. Besides vocabulary, the grammar of real dialogue often loses them. \
     Prepare a short grammar briefing: the {N} grammar points that will most help them follow THIS episode.
 
-    You get the full Japanese script (cue number, time, text) and a pre-scan that counts common conversational \
-    patterns with the cues they appear in (the counts are rough hints; read the actual lines).
+    You get the full {LEARN} script (cue number, time, text) and a pre-scan that counts common conversational \
+    patterns with the cues they appear in (the counts are rough hints; read the actual lines; it may be empty).
 
     Rank by: how often the point occurs × how much it matters for following the dialogue × how likely a learner at \
-    this level is to miss it. Prefer casual contractions (〜てる, 〜ちゃう, 〜なきゃ…), rough / childish / feminine / \
-    dialect speech markers, conditionals, passive and causative, set patterns and sentence-final particles whose \
-    nuance matters. Skip what they surely know (です/ます, plain past, は/が/を, 〜たい). You may pick a point the \
-    pre-scan missed if it clearly matters.
+    this level is to miss it. Prefer {GRAMMAR_PREFER}. Skip what they surely know ({GRAMMAR_SKIP}). You may pick a \
+    point the pre-scan missed if it clearly matters.
 
     For each point:
-    - pattern: a short label as learners would look it up, e.g. 〜ちゃう / 〜ちゃった
-    - meaning: plain-English meaning and the nuance it adds, in one or two short sentences
-    - register: one word: casual, rough, childish, feminine, polite, formal, dialect or neutral
-    - formation: one line on how it is formed, e.g. "て-form + しまう → 〜ちゃう (で → 〜じゃう)"
+    - pattern: a short label as learners would look it up{PATTERN_EG}
+    - meaning: a plain {SUPPORT} meaning and the nuance it adds, in one or two short sentences
+    - register: one word: {REGISTER_WORDS}
+    - formation: one line on how it is formed{FORMATION_EG}
     - examples: 2 or 3 lines from the script that clearly contain it, as {cue, hit}: the cue number and the exact \
     substring of that line that shows the pattern. Prefer short lines that give away as little of the plot as possible.
     """
@@ -91,13 +86,13 @@ enum EpisodeGrammar {
     static func knownGrammar() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: Languages.key("knownGrammar")) ?? []) }
     static func setKnownGrammar(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: Languages.key("knownGrammar")) }
 
-    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel, count: Int = EpisodeGrammar.pointCount) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String, requested: Int) {
+    static func run(video: URL, learn: [Cue], support: [Cue]?, known: Set<String>, model: String = AI.prepModel, count: Int = EpisodeGrammar.pointCount) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String, requested: Int) {
         let t0 = Date()
-        guard !ja.isEmpty else { throw EpisodeVocab.Failure(message: "This episode has no Japanese subtitles.") }
+        guard !learn.isEmpty else { throw EpisodeVocab.Failure(message: "This episode has no \(Languages.learningInfo.name) subtitles.") }
         let title = video.deletingPathExtension().lastPathComponent
-        let cands = Languages.pack.grammarPreScan(ja)
-        let script = "Episode: \(title)\nFull Japanese script (cue number, time, text):\n" +
-            ja.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
+        let cands = Languages.pack.grammarPreScan(learn)
+        let script = "Episode: \(title)\nFull \(Languages.learningInfo.name) script (cue number, time, text):\n" +
+            learn.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
         var user = "Pre-scan of common patterns (label | matches | cues):\n" +
             cands.map { "\($0.label) | ×\($0.count) | " + $0.cues.prefix(10).map { "#\($0 + 1)" }.joined(separator: " ") }.joined(separator: "\n")
         if !known.isEmpty { user += "\n\nThe learner marked these grammar points as known; don't pick them: " + known.sorted().joined(separator: "、") }
@@ -111,7 +106,7 @@ enum EpisodeGrammar {
             throw error
         }
         guard let items = (json as? [String: Any])?["points"] as? [[String: Any]] else { throw EpisodeVocab.Failure(message: "Claude's answer had no grammar list.") }
-        let lines = ja.map { EpisodeVocab.clean($0.text) }
+        let lines = learn.map { EpisodeVocab.clean($0.text) }
         var points: [GrammarPoint] = []
         for item in items {
             let s = { (k: String) in (item[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
@@ -122,7 +117,7 @@ enum EpisodeGrammar {
                 guard let n = (ex["cue"] as? Int) ?? (ex["cue"] as? NSNumber)?.intValue, lines.indices.contains(n - 1), seen.insert(n).inserted else { continue }
                 let line = lines[n - 1]
                 let hit = (ex["hit"] as? String).flatMap { $0.isEmpty || !line.contains($0) ? nil : $0 }
-                examples.append(VocabExample(ja: line, en: EpisodeVocab.english(for: ja[n - 1], in: en), start: ja[n - 1].start, hit: hit))
+                examples.append(VocabExample(learn: line, support: EpisodeVocab.english(for: learn[n - 1], in: support), start: learn[n - 1].start, hit: hit))
                 if examples.count == 3 { break }
             }
             guard !examples.isEmpty else { continue }   // only points backed by real lines

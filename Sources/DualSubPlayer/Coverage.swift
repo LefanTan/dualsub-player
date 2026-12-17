@@ -25,14 +25,14 @@ struct PatternHit: Identifiable, Equatable {
 
 enum EpisodeCoverage {
     /// Every non-trivial word, in order of first appearance (known words included; the panel dims them).
-    static func words(ja: [Cue], en: [Cue]?) -> [EpisodeWord] {
-        let cands = Languages.pack.vocabCandidates(ja, known: [], limit: .max, includeBasic: Languages.learnerLevel.includesBasics, hideEasy: false)
+    static func words(learn: [Cue], support: [Cue]?) -> [EpisodeWord] {
+        let cands = Languages.pack.vocabCandidates(learn, known: [], limit: .max, includeBasic: Languages.learnerLevel.includesBasics, hideEasy: false)
         return cands.compactMap { c -> EpisodeWord? in
             guard let ci = c.cues.first else { return nil }
-            let cue = ja[ci]
+            let cue = learn[ci]
             return EpisodeWord(id: c.id, word: c.headword, reading: c.reading == c.headword ? nil : c.reading,
                                gloss: c.glosses.prefix(2).joined(separator: "; "), forms: c.forms, common: c.common, count: c.count,
-                               first: VocabExample(ja: EpisodeVocab.clean(cue.text), en: EpisodeVocab.english(for: cue, in: en), start: cue.start),
+                               first: VocabExample(learn: EpisodeVocab.clean(cue.text), support: EpisodeVocab.english(for: cue, in: support), start: cue.start),
                                level: c.level)
         }
         .sorted { $0.first.start != $1.first.start ? $0.first.start < $1.first.start : $0.id < $1.id }
@@ -88,8 +88,8 @@ extension PlayerModel {
         var list = lookedUp
         if let i = list.firstIndex(where: { $0.word == word }) { list[i].times += 1 }
         else {
-            let line = selection?.line ?? jaLine ?? ""
-            let cue = tracks[.ja]?.cues.first { EpisodeVocab.clean($0.text) == EpisodeVocab.clean(line) }
+            let line = selection?.line ?? learnLine ?? ""
+            let cue = tracks[.learn]?.cues.first { EpisodeVocab.clean($0.text) == EpisodeVocab.clean(line) }
             list.append(LookedUpWord(word: word, reading: r.reading, gloss: (r.entry.senses.first?.g ?? []).prefix(2).joined(separator: "; "),
                                      line: EpisodeVocab.clean(line), start: cue?.start ?? time, times: 1))
         }

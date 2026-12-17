@@ -23,25 +23,54 @@ struct TranslationProgress: Equatable {
 // MARK: - Prompts and schemas
 
 enum Prompts {
+    /// Generic values for the template slots; a language pack overrides any of them (`promptValues`).
+    static let defaults: [String: String] = [
+        "REGISTERS": "casual, slang, formal, regional, polite",
+        "GRAMMAR_ORDER": "verb forms, contractions, particles or prepositions, set phrases and idioms",
+        "READING": "",
+        "NAMES": "Keep names as names.",
+        "LEVELS": "A1, A2, B1, B2, C1, C2",
+        "CANDIDATE_FIELDS": "the word as found, how often it appears, the cues it appears in",
+        "GRAMMAR_PREFER": "colloquial contractions, slang and register markers, verb tenses and moods that change the meaning, conditionals, set phrases and idioms",
+        "GRAMMAR_SKIP": "the most basic sentence patterns and tenses",
+        "PATTERN_EG": "",
+        "FORMATION_EG": "",
+        "REGISTER_WORDS": "casual, slang, polite, formal, regional or neutral",
+        "NOTES": "",
+    ]
+
+    /// Fills {LEARN}, {SUPPORT}, {LEVEL}, {N} and the pack's slots in a template. Every AI prompt goes through here.
+    static func fill(_ template: String, count: Int? = nil) -> String {
+        var values = defaults.merging(Languages.pack.promptValues) { _, p in p }
+        values["LEARN"] = Languages.learningInfo.name
+        values["SUPPORT"] = Languages.supportInfo.name
+        values["LEVEL"] = Languages.learnerLevel.promptDescription
+        if let count { values["N"] = "\(count)" }
+        var out = template
+        for (k, v) in values { out = out.replacingOccurrences(of: "{\(k)}", with: v) }
+        if let notes = values["NOTES"], !notes.isEmpty { out += "\n\n" + notes }
+        return out
+    }
+
     static func translateInstructions(title: String) -> String {
-        """
-        You are an expert Japanese-to-English subtitle translator. The viewer is learning Japanese, \
-        watches with the Japanese subtitle shown above your English line, and wants English that is \
+        fill("""
+        You are an expert {LEARN}-to-{SUPPORT} subtitle translator. The viewer is learning {LEARN}, \
+        watches with the {LEARN} subtitle shown above your {SUPPORT} line, and wants {SUPPORT} that is \
         natural and idiomatic but stays faithful to what is actually said, so the two lines can be compared.
 
         The video is: \(title)
 
         Rules:
-        - Translate every cue you are asked for, one English line per cue index. Never merge or split cues, never skip one.
+        - Translate every cue you are asked for, one {SUPPORT} line per cue index. Never merge or split cues, never skip one.
         - Keep each character's voice: a child's cheeky, deadpan or babyish speech stays childish and cheeky; \
-        adults' exasperation, politeness levels and slang come through in English register.
-        - Keep jokes, puns and wordplay working in English where possible; if a pun can't survive, keep the meaning \
+        adults' exasperation, politeness levels and slang come through in {SUPPORT} register.
+        - Keep jokes, puns and wordplay working in {SUPPORT} where possible; if a pun can't survive, keep the meaning \
         and add a very short bracketed gloss only when the joke would otherwise be lost, e.g. [pun on …].
-        - Keep names as names (Shinnosuke, Misae, Hiroshi…) and honorific-based nicknames when they carry meaning.
+        - {NAMES}
         - Sound effects and song marks (♪ ♬) stay as they are; for cues that are only music write "♪".
-        - Where the Japanese cue has two lines (shown as " / "), use a newline between the two English lines.
+        - Where the {LEARN} cue has two lines (shown as " / "), use a newline between the two {SUPPORT} lines.
         - Use the whole script provided as context so references, running gags and who is speaking come out right.
-        """
+        """)
     }
 
     static let translateSchema: [String: Any] = [
@@ -61,29 +90,31 @@ enum Prompts {
         "additionalProperties": false,
     ]
 
-    static let explainInstructions = """
-    You are a friendly, precise Japanese teacher. A student watching a Japanese show paused on one subtitle line. \
-    Explain it so they understand both what it means and how the grammar produces that meaning. Use the neighbouring \
-    lines only as context. Write in English, concisely, in exactly this Markdown format and nothing else:
+    static var explainInstructions: String {
+        fill("""
+        You are a friendly, precise {LEARN} teacher. A student watching a {LEARN} show paused on one subtitle line. \
+        Explain it so they understand both what it means and how the grammar produces that meaning. Use the neighbouring \
+        lines only as context. Write in {SUPPORT}, concisely, in exactly this Markdown format and nothing else \
+        (keep the headings in English):
 
-    **Translation:** a natural English translation
+        **Translation:** a natural {SUPPORT} translation
 
-    ## Grammar
-    - **exact form as it appears** — what it is and what it means here. Register and nuance (casual, rough, childish, \
-    feminine, Kansai, polite), sound changes, common pitfalls.
-    (one bullet per grammar point, in order: conjugations, contractions, particles incl. sentence-final ones like わ/ぞ/よ/ね, \
-    set phrases; skip trivial points)
+        ## Grammar
+        - **exact form as it appears** — what it is and what it means here. Register and nuance ({REGISTERS}), \
+        sound changes, common pitfalls.
+        (one bullet per grammar point, in order: {GRAMMAR_ORDER}; skip trivial points)
 
-    ## Vocabulary
-    - **dictionary form** (hiragana reading) — short meaning
-    """
+        ## Vocabulary
+        - **dictionary form**{READING} — short meaning
+        """)
+    }
 }
 
 // MARK: - Episode translation
 
 enum EpisodeTranslation {
     static func outputURL(for video: URL) -> URL {
-        video.deletingPathExtension().appendingPathExtension("en.ai.srt")
+        video.deletingPathExtension().appendingPathExtension("\(Languages.support).ai.srt")
     }
 
     static func cueLine(_ i: Int, _ c: Cue) -> String {
@@ -92,13 +123,13 @@ enum EpisodeTranslation {
     }
 
     /// Translates all cues of `ja`, `concurrency` chunks at a time, and writes `<video>.en.ai.srt`.
-    static func run(video: URL, ja: [Cue], chunkSize: Int = 150, concurrency: Int = 3,
+    static func run(video: URL, learn: [Cue], chunkSize: Int = 150, concurrency: Int = 3,
                     progress: @escaping @Sendable (Int, ClaudeClient.Usage) -> Void) async throws -> URL {
         let title = video.deletingPathExtension().lastPathComponent
         let instructions = Prompts.translateInstructions(title: title)
-        let script = "Full Japanese script of the episode (cue index, start time, text):\n" +
-            ja.enumerated().map { cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
-        let chunks: [Range<Int>] = stride(from: 0, to: ja.count, by: chunkSize).map { $0 ..< min(ja.count, $0 + chunkSize) }
+        let script = "Full \(Languages.learnName) script of the episode (cue index, start time, text):\n" +
+            learn.enumerated().map { cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
+        let chunks: [Range<Int>] = stride(from: 0, to: learn.count, by: chunkSize).map { $0 ..< min(learn.count, $0 + chunkSize) }
         var results: [Int: String] = [:]
         var usage = ClaudeClient.Usage()
 
@@ -107,16 +138,16 @@ enum EpisodeTranslation {
             var user = ""
             if !before.isEmpty {
                 user += "The cues just before this part (context only, do not translate):\n" +
-                    before.map { cueLine($0 + 1, ja[$0]) }.joined(separator: "\n") + "\n\n"
+                    before.map { cueLine($0 + 1, learn[$0]) }.joined(separator: "\n") + "\n\n"
             }
-            user += "Translate cues #\(r.lowerBound + 1) to #\(r.upperBound) into English, one entry per cue index:\n" +
-                r.map { cueLine($0 + 1, ja[$0]) }.joined(separator: "\n")
+            user += "Translate cues #\(r.lowerBound + 1) to #\(r.upperBound) into \(Languages.supportName), one entry per cue index:\n" +
+                r.map { cueLine($0 + 1, learn[$0]) }.joined(separator: "\n")
             var (json, u) = try await AI.json(instructions: instructions, context: script, user: user, schema: Prompts.translateSchema)
             var map = parse(json, range: r)
             // Retry once for any cue the model skipped.
             let missing = r.filter { map[$0 + 1] == nil }
             if !missing.isEmpty && missing.count < r.count {
-                let retry = "Translate these cues into English, one entry per cue index:\n" + missing.map { cueLine($0 + 1, ja[$0]) }.joined(separator: "\n")
+                let retry = "Translate these cues into \(Languages.supportName), one entry per cue index:\n" + missing.map { cueLine($0 + 1, learn[$0]) }.joined(separator: "\n")
                 let (j2, u2) = try await AI.json(instructions: instructions, context: script, user: retry, schema: Prompts.translateSchema)
                 map.merge(parse(j2, range: r)) { a, _ in a }
                 u = u + u2
@@ -144,7 +175,7 @@ enum EpisodeTranslation {
         // Write SRT with the Japanese cue timings (original file times; the app applies the
         // Japanese timing offset to this track too).
         var srt = ""
-        for (k, c) in ja.enumerated() {
+        for (k, c) in learn.enumerated() {
             let text = results[k + 1]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             srt += "\(k + 1)\n\(stamp(c.start)) --> \(stamp(c.end))\n\(text.isEmpty ? "…" : text)\n\n"
         }
@@ -157,9 +188,9 @@ enum EpisodeTranslation {
         guard let arr = (json as? [String: Any])?["translations"] as? [[String: Any]] else { return [:] }
         var out: [Int: String] = [:]
         for item in arr {
-            guard let i = (item["i"] as? Int) ?? (item["i"] as? NSNumber)?.intValue, let en = item["en"] as? String,
+            guard let i = (item["i"] as? Int) ?? (item["i"] as? NSNumber)?.intValue, let support = item["en"] as? String,
                   range.contains(i - 1) else { continue }
-            out[i] = en
+            out[i] = support
         }
         return out
     }
@@ -186,8 +217,8 @@ extension PlayerModel {
     @discardableResult
     func copyForCommandC() -> Bool {
         if selection != nil, !selectedText.isEmpty { copyText(selectedText, label: "selection"); return true }
-        if let ja = jaLine { copyText(ja, label: "Japanese line"); return true }
-        if let en = enLine { copyText(en, label: "English line"); return true }
+        if let learn = learnLine { copyText(learn, label: "\(Languages.learnName) line"); return true }
+        if let support = supportLine { copyText(support, label: "\(Languages.supportName) line"); return true }
         return false
     }
 
@@ -195,27 +226,27 @@ extension PlayerModel {
 
     /// Context lines around `line` in the Japanese track.
     private func neighbours(of line: String) -> (String, String) {
-        guard let cues = tracks[.ja]?.cues, let i = cues.firstIndex(where: { $0.text == line || $0.text.contains(line) }) else { return ("", "") }
+        guard let cues = tracks[.learn]?.cues, let i = cues.firstIndex(where: { $0.text == line || $0.text.contains(line) }) else { return ("", "") }
         let prev = i > 0 ? cues[i - 1].text : ""
         let next = i + 1 < cues.count ? cues[i + 1].text : ""
         return (prev, next)
     }
 
     func explainCurrentLine() {
-        let line = selection?.line != nil ? (jaLine ?? selection!.line) : (jaLine ?? lastJaLine)
-        guard let line, !line.isEmpty else { flash("No Japanese line to explain"); return }
+        let line = selection?.line != nil ? (learnLine ?? selection!.line) : (learnLine ?? lastLearnLine)
+        guard let line, !line.isEmpty else { flash("No \(Languages.learnName) line to explain"); return }
         explain(line: line)
     }
 
     private func explainRequest(for line: String) -> (key: String, user: String) {
         let (prev, next) = neighbours(of: line)
         let model = AI.explainModel
-        let key = AICache.key([line, prev, next, "explain-md-v2", model])
+        let key = AICache.key([line, prev, next, "explain-md-v2", model] + Languages.cacheTag)
         let user = """
         Previous line: \(prev.isEmpty ? "(none)" : prev.replacingOccurrences(of: "\n", with: " / "))
         LINE TO EXPLAIN: \(line.replacingOccurrences(of: "\n", with: " / "))
         Next line: \(next.isEmpty ? "(none)" : next.replacingOccurrences(of: "\n", with: " / "))
-        (From: \(current?.name ?? "a Japanese show"))
+        (From: \(current?.name ?? "a \(Languages.learningInfo.name) show"))
         """
         return (key, user)
     }
@@ -271,10 +302,10 @@ extension PlayerModel {
     /// When playback pauses, quietly prepare the explanation of the line on screen (Settings → prefetch).
     func didPause() {
         guard prefetchExplain else { return }
-        guard let line = jaLine, !line.isEmpty else { return }
+        guard let line = learnLine, !line.isEmpty else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000)   // ignore brief pauses (seeking, stepping)
-            guard !self.isPlaying, self.jaLine == line else { return }
+            guard !self.isPlaying, self.learnLine == line else { return }
             let (key, user) = self.explainRequest(for: line)
             guard Self.cachedExplanation(key) == nil, self.explainJobs[key] == nil else { return }
             // Only one prefetch at a time; drop the previous one unless it's now on screen.
@@ -292,17 +323,17 @@ extension PlayerModel {
 
     // Translate
 
-    var canTranslate: Bool { current != nil && !(tracks[.ja]?.cues.isEmpty ?? true) && translation == nil }
+    var canTranslate: Bool { current != nil && !(tracks[.learn]?.cues.isEmpty ?? true) && translation == nil }
 
     func translateEpisode() {
-        guard let item = current, let ja = tracks[.ja]?.cues, !ja.isEmpty else {
-            flash("This video has no Japanese subtitles to translate"); return
+        guard let item = current, let learn = tracks[.learn]?.cues, !learn.isEmpty else {
+            flash("This video has no \(Languages.learnName) subtitles to translate"); return
         }
         guard translation == nil else { return }
-        translation = TranslationProgress(video: item.url, done: 0, total: ja.count)
+        translation = TranslationProgress(video: item.url, done: 0, total: learn.count)
         translateTask = Task {
             do {
-                let url = try await EpisodeTranslation.run(video: item.url, ja: ja) { done, usage in
+                let url = try await EpisodeTranslation.run(video: item.url, learn: learn) { done, usage in
                     Task { @MainActor in
                         self.translation?.done = done
                         self.translation?.usage = usage
@@ -312,9 +343,9 @@ extension PlayerModel {
                 aiUsageTotal = aiUsageTotal + usage
                 NSLog("DualSub translate: wrote \(url.lastPathComponent), usage \(usage.summary)")
                 translation = nil
-                lastTranslationSummary = "Translated \(ja.count) lines · \(usage.summary)"
+                lastTranslationSummary = "Translated \(learn.count) lines · \(usage.summary)"
                 refreshSidecars()
-                if current?.url == item.url { setSource(.file(url), for: .en) }
+                if current?.url == item.url { setSource(.file(url), for: .support) }
                 flash("AI translation ready")
             } catch is CancellationError {
                 translation = nil

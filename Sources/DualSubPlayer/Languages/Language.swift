@@ -42,6 +42,16 @@ enum Languages {
         LanguageInfo(code: "sv", name: "Swedish", native: "Svenska", tags: ["sv", "swe", "swedish"], voiceLocale: "sv-SE"),
     ]
 
+    /// Voice-test sentences (roughly "The weather is nice today.").
+    static let samples: [String: String] = [
+        "ja": "今日はいい天気ですね。", "en": "The weather is nice today.", "es": "Hoy hace buen tiempo.",
+        "zh": "今天天气很好。", "ko": "오늘은 날씨가 좋네요.", "fr": "Il fait beau aujourd'hui.", "de": "Heute ist schönes Wetter.",
+        "it": "Oggi è una bella giornata.", "pt": "Hoje está um dia bonito.", "ru": "Сегодня хорошая погода.",
+        "ar": "الطقس جميل اليوم.", "vi": "Hôm nay trời đẹp.", "th": "วันนี้อากาศดี", "id": "Cuacanya bagus hari ini.",
+        "hi": "आज मौसम अच्छा है।", "tr": "Bugün hava güzel.", "nl": "Het is mooi weer vandaag.", "pl": "Dziś jest ładna pogoda.",
+        "sv": "Det är fint väder idag.",
+    ]
+
     static func info(_ code: String) -> LanguageInfo {
         all.first { $0.code == code } ?? LanguageInfo(code: code, name: code.uppercased(), native: code, tags: [code], voiceLocale: code)
     }
@@ -62,17 +72,78 @@ enum Languages {
         return all.first(where: { $0.tags.contains(t) })?.code
     }
 
-    // MARK: The current pair (Settings ▸ Languages)
+    // MARK: The current pair
+    //
+    // The app-wide default pair (Settings ▸ Languages), which a folder can override with its own pair.
 
-    static var learning: String {
+    static var defaultLearning: String {
         get { UserDefaults.standard.string(forKey: "learningLanguage") ?? "ja" }
         set { UserDefaults.standard.set(newValue, forKey: "learningLanguage") }
     }
-    static var support: String {
+    static var defaultSupport: String {
         get { UserDefaults.standard.string(forKey: "supportLanguage") ?? "en" }
         set { UserDefaults.standard.set(newValue, forKey: "supportLanguage") }
     }
+
+    struct Pair: Equatable, Hashable {
+        var learning: String, support: String
+        var stored: String { "\(learning)>\(support)" }
+        init(learning: String, support: String) { self.learning = learning; self.support = support }
+        init?(stored: String) {
+            let p = stored.split(separator: ">").map(String.init)
+            guard p.count == 2 else { return nil }
+            learning = p[0]; support = p[1]
+        }
+        var label: String { "\(Languages.info(learning).name) → \(Languages.info(support).name)" }
+    }
+
+    /// The open folder's own pair, if it has one (set when a folder opens).
+    nonisolated(unsafe) static var folderPair: Pair?
+    static var learning: String { folderPair?.learning ?? defaultLearning }
+    static var support: String { folderPair?.support ?? defaultSupport }
+    /// Extra AI cache key parts for the current pair (none for Japanese → English, so older caches stay valid).
+    static var cacheTag: [String] { currentPair == Pair(learning: "ja", support: "en") ? [] : [currentPair.stored] }
+    static var defaultPair: Pair { Pair(learning: defaultLearning, support: defaultSupport) }
+    static var currentPair: Pair { Pair(learning: learning, support: support) }
+
+    /// Saved per-folder pairs, keyed by folder path.
+    static var folderPairs: [String: Pair] {
+        get { (UserDefaults.standard.dictionary(forKey: "folderLanguages") as? [String: String] ?? [:]).compactMapValues(Pair.init(stored:)) }
+        set { UserDefaults.standard.set(newValue.mapValues(\.stored), forKey: "folderLanguages") }
+    }
+    static func pair(forFolder path: String) -> Pair? { folderPairs[path] }
+    static func setPair(_ pair: Pair?, forFolder path: String) {
+        var all = folderPairs
+        all[path] = pair
+        folderPairs = all
+    }
+
+    /// Languages named by subtitle file names in a folder ("x.es.srt", "x.eng.ass"), most common first.
+    static func detect(fileNames: [String], videoBases: [String]) -> [String] {
+        var counts: [String: Int] = [:]
+        for name in fileNames {
+            let stem = (name as NSString).deletingPathExtension
+            guard let base = videoBases.first(where: { stem.hasPrefix($0 + ".") }) else { continue }
+            let tags = stem.dropFirst(base.count + 1).lowercased().split(whereSeparator: { ".-_ ".contains($0) }).map(String.init)
+            for c in Set(tags.compactMap(code(forExactTag:))) { counts[c, default: 0] += 1 }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+    }
+
+    /// What to suggest for a folder whose subtitles are in `found` languages: a new learning language when none of
+    /// them is the current learning language but one other than the support language is there.
+    static func suggestion(found: [String], current: Pair) -> Pair? {
+        guard !found.isEmpty, !found.contains(current.learning) else { return nil }
+        guard let other = found.first(where: { $0 != current.support }) else { return nil }
+        return Pair(learning: other, support: current.support)
+    }
     static var learningInfo: LanguageInfo { info(learning) }
+    /// Display names for UI text: "Japanese", "English"…
+    static var learnName: String { learningInfo.name }
+    static var supportName: String { supportInfo.name }
+    /// Short labels for the toolbar toggles: "JA", "EN"…
+    static var learnTag: String { learning.uppercased() }
+    static var supportTag: String { support.uppercased() }
     static var supportInfo: LanguageInfo { info(support) }
 
     /// The pack for the language being learned.
@@ -197,10 +268,19 @@ protocol LanguagePack: AnyObject {
     var hasNaturalVoice: Bool { get }
     /// Apple voice names to prefer among voices of equal quality.
     var preferredVoices: [String] { get }
+    /// Whether words are separated by spaces (lines then wrap between words, never inside one).
+    var spaceSeparated: Bool { get }
+    /// An online dictionary for "Search …": its name and a URL to which the escaped word is appended.
+    var webDictionary: (name: String, url: String) { get }
+    /// A short sentence for voice tests.
+    var sampleSentence: String { get }
+    /// What the pack brings, for Settings ▸ Languages (dictionary, level lists, sizes).
+    var dataDescription: String { get }
 
     // AI
-    /// Extra notes for AI prompts (how to gloss, which registers matter…).
-    var promptNotes: String { get }
+    /// Values for the shared AI prompt templates ({REGISTERS}, {GRAMMAR_ORDER}… see Prompts.defaults); missing keys
+    /// use the generic defaults. "NOTES" is appended to every prompt.
+    var promptValues: [String: String] { get }
 }
 
 extension LanguagePack {
@@ -248,27 +328,56 @@ final class GenericPack: LanguagePack {
     var defaultLearnerLevel: String { "elementary" }
 
     /// Most frequent words (3+ letters), lower-cased; the AI decides which matter.
+    /// Content words (nouns, verbs, adjectives, adverbs) by dictionary form where Apple's tagger knows the
+    /// language (English on most Macs), else every word of 4+ letters; ranked by how often they occur. The AI
+    /// then drops grammar words and names.
     func vocabCandidates(_ cues: [Cue], known: Set<String>, limit: Int, includeBasic: Bool, hideEasy: Bool) -> [EpisodeVocab.Candidate] {
+        let lang = NLLanguage(info.code)
+        let tagger = NLTagger(tagSchemes: [.lexicalClass, .lemma, .nameType])
+        let tagsKnown = NLTagger.availableTagSchemes(for: .word, language: lang).contains(.lexicalClass)
+        let content: Set<NLTag> = [.noun, .verb, .adjective, .adverb, .idiom]
         var byWord: [String: EpisodeVocab.Candidate] = [:]
+        var order: [String] = []
         for (ci, cue) in cues.enumerated() {
-            for tok in tokenize(EpisodeVocab.clean(cue.text)) where tok.isWord && tok.text.count >= 3 {
-                let w = tok.text.lowercased()
-                if known.contains(w) { continue }
-                var c = byWord[w] ?? EpisodeVocab.Candidate(id: abs(w.hashValue), headword: w, reading: nil, glosses: [], pos: [],
-                                                            common: false, forms: [w, tok.text])
-                c.count += 1
-                if c.cues.last != ci { c.cues.append(ci) }
-                byWord[w] = c
+            let text = EpisodeVocab.clean(cue.text)
+            tagger.string = text
+            tagger.setLanguage(lang, range: text.startIndex..<text.endIndex)
+            tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass,
+                                 options: [.omitWhitespace, .omitPunctuation, .omitOther, .joinNames]) { tag, range in
+                let word = String(text[range])
+                // Without a tagger, short words are mostly articles, pronouns and particles.
+                guard word.count >= (tagsKnown ? 3 : 4), word.contains(where: \.isLetter) else { return true }
+                if tagsKnown {
+                    guard let tag, content.contains(tag) else { return true }
+                    if tagger.tag(at: range.lowerBound, unit: .word, scheme: .nameType).0 == .personalName { return true }
+                }
+                let lemma = tagsKnown ? tagger.tag(at: range.lowerBound, unit: .word, scheme: .lemma).0?.rawValue : nil
+                let head = (lemma?.isEmpty == false ? lemma! : word).lowercased()
+                if known.contains(head) || known.contains(word.lowercased()) { return true }
+                if byWord[head] == nil {
+                    order.append(head)
+                    byWord[head] = EpisodeVocab.Candidate(id: order.count, headword: head, reading: nil, glosses: [], pos: tag.map { [$0.rawValue] } ?? [],
+                                                          common: false, forms: [head])
+                }
+                byWord[head]!.forms.insert(word)
+                byWord[head]!.count += 1
+                if byWord[head]!.cues.last != ci { byWord[head]!.cues.append(ci) }
+                return true
             }
         }
-        return byWord.values.sorted { $0.count != $1.count ? $0.count > $1.count : $0.headword < $1.headword }.prefix(limit).map { $0 }
+        return order.compactMap { byWord[$0] }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.id < $1.id }.prefix(limit).map { $0 }
     }
     func grammarPatterns(_ cues: [Cue], support: [Cue]?) -> [PatternHit] { [] }
     func grammarPreScan(_ cues: [Cue]) -> [EpisodeGrammar.Candidate] { [] }
 
     var hasNaturalVoice: Bool { false }
     var preferredVoices: [String] { [] }
-    var promptNotes: String { "" }
+    var spaceSeparated: Bool { !["zh", "ja", "th", "lo", "km", "my"].contains(info.code) }
+    var webDictionary: (name: String, url: String) { ("Wiktionary", "https://\(Languages.support).wiktionary.org/wiki/") }
+    var sampleSentence: String { Languages.samples[info.code] ?? "" }
+    var dataDescription: String { "No dictionary yet: words and grammar are explained by AI, and Episode Prep picks words by how often they appear." }
+    var promptValues: [String: String] { [:] }
 }
 
 enum Tokenizer {

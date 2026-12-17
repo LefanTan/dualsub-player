@@ -26,9 +26,9 @@ struct ShortcutGroup: Identifiable {
         ShortcutGroup(title: "Subtitles", items: [
             Shortcut(keys: "A / D", action: "Previous / next line", test: ("d", 2, false)),
             Shortcut(keys: "S", action: "Replay the current line", test: ("s", 1, false)),
-            Shortcut(keys: "J / E", action: "Show / hide Japanese / English", test: ("j", 38, false)),
-            Shortcut(keys: "[ / ]", action: "Japanese timing −/+ 100 ms", test: ("]", 30, false)),
-            Shortcut(keys: "⇧[ / ⇧]", action: "English timing −/+ 100 ms", test: ("}", 30, true)),
+            Shortcut(keys: "J / E", action: "Show / hide the learning / your-language subtitles", test: ("j", 38, false)),
+            Shortcut(keys: "[ / ]", action: "Learning-language timing −/+ 100 ms", test: ("]", 30, false)),
+            Shortcut(keys: "⇧[ / ⇧]", action: "Your-language timing −/+ 100 ms", test: ("}", 30, true)),
             Shortcut(keys: "⇧⌘C", action: "Copy the current line"),
         ]),
         ShortcutGroup(title: "Learning", items: [
@@ -86,13 +86,13 @@ enum ToolbarTips {
         switch key {
         case "Copy Line": return "Copy the current subtitle line (⇧⌘C)"
         case "Explain": return "Explain the current line's grammar with AI (G)"
-        case "Episode Prep": return m.hasJapaneseSubs ? "Episode Prep: key vocab and grammar to learn before watching (V)"
-                                                      : "Episode Prep needs Japanese subtitles for this episode"
-        case "JA": return "Show / hide Japanese subtitles (J)"
-        case "EN": return "Show / hide English subtitles (E)"
+        case "Episode Prep": return m.hasLearningSubs ? "Episode Prep: key vocab and grammar to learn before watching (V)"
+                                                      : "Episode Prep needs \(Languages.learnName) subtitles for this episode"
+        case Languages.learnTag: return "Show / hide \(Languages.learnName) subtitles (J)"
+        case Languages.supportTag: return "Show / hide \(Languages.supportName) subtitles (E)"
         case "Subtitle Settings": return "Subtitle settings: sources, timing, size, lookup"
         case "Keyboard Shortcuts": return "Keyboard shortcuts (?)"
-        case "Settings": return "Settings: AI, models, Episode Prep, voice, your level (⌘,)"
+        case "Settings": return "Settings: languages, subtitles, AI, voice, known words (⌘,)"
         case "Hide Sidebar", "Show Sidebar": return "Show / hide the video list"
         default: return nil
         }

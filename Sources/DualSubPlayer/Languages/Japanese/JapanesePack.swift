@@ -51,8 +51,27 @@ final class JapanesePack: LanguagePack {
 
     var hasNaturalVoice: Bool { true }
     let preferredVoices = ["Kyoko", "Otoya"]
+    let spaceSeparated = false
+    let webDictionary = (name: "jisho.org", url: "https://jisho.org/search/")
+    var sampleSentence: String { "今日はいい天気ですね。" }
+    var dataDescription: String {
+        let mb = JMDict.locate().flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int }.map { $0 / 1_000_000 }
+        return "JMdict dictionary\(mb.map { " (\($0) MB)" } ?? "") and JLPT word lists, included with the app. Furigana, conjugation-aware lookup, JLPT levels, grammar pre-scan, VOICEVOX voices."
+    }
 
-    var promptNotes: String { "" }
+    let promptValues: [String: String] = [
+        "REGISTERS": "casual, rough, childish, feminine, Kansai, polite",
+        "GRAMMAR_ORDER": "conjugations, contractions, particles incl. sentence-final ones like わ/ぞ/よ/ね, set phrases",
+        "READING": " (hiragana reading)",
+        "NAMES": "Keep names as names, and honorific-based nicknames when they carry meaning.",
+        "LEVELS": "N5, N4, N3, N2, N1",
+        "CANDIDATE_FIELDS": "dictionary form, reading, how often it appears, whether JMdict marks it common, its JLPT level if any, dictionary glosses, the cues it appears in",
+        "GRAMMAR_PREFER": "casual contractions (〜てる, 〜ちゃう, 〜なきゃ…), rough / childish / feminine / dialect speech markers, conditionals, passive and causative, set patterns and sentence-final particles whose nuance matters",
+        "GRAMMAR_SKIP": "です/ます, plain past, は/が/を, 〜たい",
+        "PATTERN_EG": ", e.g. 〜ちゃう / 〜ちゃった",
+        "FORMATION_EG": ", e.g. \"て-form + しまう → 〜ちゃう (で → 〜じゃう)\"",
+        "REGISTER_WORDS": "casual, rough, childish, feminine, polite, formal, dialect or neutral",
+    ]
 
     // MARK: Characters
 
@@ -82,12 +101,12 @@ final class JapanesePack: LanguagePack {
 
     // MARK: Episode Prep candidates
 
-    func vocabCandidates(_ ja: [Cue], known: Set<String>, limit: Int, includeBasic: Bool, hideEasy: Bool) -> [EpisodeVocab.Candidate] {
+    func vocabCandidates(_ learn: [Cue], known: Set<String>, limit: Int, includeBasic: Bool, hideEasy: Bool) -> [EpisodeVocab.Candidate] {
         typealias S = JapanesePack
         let level = Languages.learnerLevel
         guard let dict = Optional(JMDict.shared), dict.isAvailable else { return [] }
         var byID: [Int: EpisodeVocab.Candidate] = [:]
-        for (ci, cue) in ja.enumerated() {
+        for (ci, cue) in learn.enumerated() {
             let line = EpisodeVocab.clean(cue.text)
             let chars = Array(line)
             var covered = 0
@@ -169,8 +188,8 @@ final class JapanesePack: LanguagePack {
         ("〜てやる / 〜てあげる / 〜てくれる / 〜てもらう", "[てで](や[るっろ]|あげ|くれ|もら)"),
     ]
 
-    func grammarPreScan(_ ja: [Cue]) -> [EpisodeGrammar.Candidate] {
-        let lines = ja.map { EpisodeVocab.clean($0.text) }
+    func grammarPreScan(_ learn: [Cue]) -> [EpisodeGrammar.Candidate] {
+        let lines = learn.map { EpisodeVocab.clean($0.text) }
         var out: [EpisodeGrammar.Candidate] = []
         for (label, re) in Self.grammarRegexes {
             guard let rx = try? NSRegularExpression(pattern: re) else { continue }
@@ -233,7 +252,7 @@ final class JapanesePack: LanguagePack {
     ]
 
     /// Every grammar pattern in the episode: the deinflector's conjugations for each word plus the regex pre-scan.
-    func grammarPatterns(_ ja: [Cue], support en: [Cue]?) -> [PatternHit] {
+    func grammarPatterns(_ learn: [Cue], support support: [Cue]?) -> [PatternHit] {
         typealias S = JapanesePack
         let showBasic = Languages.learnerLevel.includesBasics
         var hits: [String: [(cue: Int, hit: String)]] = [:]
@@ -242,7 +261,7 @@ final class JapanesePack: LanguagePack {
             hits[label, default: []].append((cue, hit))
         }
         let dict = JMDict.shared
-        let lines = ja.map { EpisodeVocab.clean($0.text) }
+        let lines = learn.map { EpisodeVocab.clean($0.text) }
         for (ci, line) in lines.enumerated() {
             if dict.isAvailable {
                 let chars = Array(line)
@@ -275,7 +294,7 @@ final class JapanesePack: LanguagePack {
             var unique: [(cue: Int, hit: String)] = []
             for h in sorted where unique.last?.cue != h.cue { unique.append(h) }
             let ex = unique.prefix(3).map { h in
-                VocabExample(ja: lines[h.cue], en: EpisodeVocab.english(for: ja[h.cue], in: en), start: ja[h.cue].start, hit: h.hit)
+                VocabExample(learn: lines[h.cue], support: EpisodeVocab.english(for: learn[h.cue], in: support), start: learn[h.cue].start, hit: h.hit)
             }
             return PatternHit(label: label, count: unique.count, examples: ex)
         }

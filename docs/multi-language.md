@@ -1,60 +1,63 @@
-# Supporting more languages (notes)
+# Languages: how DualSub stays language-neutral
 
-DualSub Player is Japanese-only today. These notes list where Japanese is built in and sketch how Spanish, Mandarin
-or another language could be added later. Nothing here is implemented yet.
+DualSub works with any pair of languages. This page describes the architecture and how to add a language pack.
 
-## Where Japanese is built in
+## Two roles
 
-| Area | Where | What's Japanese-specific |
-| --- | --- | --- |
-| Subtitle language tags | `Subtitles.swift`: `SubLang`, `jaCodes` / `enCodes` | Only two languages, `ja` (the one you learn) and `en` (the one you know). Filename tags, MKV track languages and the remuxer's audio pick all read these lists. |
-| Untagged subtitle detection | `Subtitles.swift` | Decides "Japanese" by the share of kana/kanji characters. Also converts halfwidth katakana. |
-| Word splitting | `Dictionary.swift`: `JMDict.tokenize` / `scan` | Longest-match lookup against the dictionary. That works for Japanese and Chinese (no spaces), not for Spanish. |
-| Conjugations | `Dictionary.swift`: deinflection rules | Japanese verb and adjective endings only. |
-| Dictionary | `JMdict` SQLite (`jmdict.sqlite`) | Japanese–English only; entries have kanji / kana forms. |
-| Readings | furigana above the line, `reading` on lookups | Kana readings for kanji. |
-| Pronunciation | `Speech.swift` (`ja-JP` voices), `Voicevox.swift` | Apple's Japanese voices; VOICEVOX is Japanese-only. |
-| Timing auto-align | `Aligner.swift` | Aligns the learning-language track to the audio (not language-specific, but named "Japanese"). |
-| AI prompts | `AIFeatures.swift` (translate, Explain), `Vocab.swift`, `Grammar.swift` | Say "Japanese teacher", assume JLPT N5–N4, and Grammar pre-scans ~40 Japanese patterns with regexes. |
-| Vocab candidates | `Vocab.swift` | Kana / kanji filters, a basic-word stoplist, speaker-label stripping like （男性）. |
-| Levels | Vocab / Grammar results | JLPT N5–N1. |
-| UI text | toolbar JA / EN, menus, messages | "Japanese" / "English" in labels. |
+- **Learning language**: the top subtitle line, the one you click, look up, explain and prepare.
+- **Your language** (the support language): the bottom line, and the language translations and explanations are
+  written in.
 
-## A possible shape
+In code these are `SubLang.learn` and `SubLang.support`. Their raw values are still `"ja"` and `"en"` because older
+saved settings (offsets, sources) use them; they are role names, not languages. The current pair comes from
+`Languages.learning` / `Languages.support`: the open folder's own pair (`Languages.folderPair`, saved per folder path
+in `folderLanguages`), else the app default (`learningLanguage` / `supportLanguage`, Settings ▸ Languages).
 
-Replace the fixed `ja` / `en` pair with a target language (learned) and a native language (known, usually English),
-and give each target language a small bundle:
+## Language packs
 
-```swift
-protocol LearningLanguage {
-    var code: String { get }                 // "ja", "zh", "es"
-    var name: String { get }                 // "Japanese"
-    var shortLabel: String { get }           // "JA" for the toolbar
-    var fileTags: Set<String> { get }        // ["ja", "jpn", "jp", …] for subtitles and MKV tracks
-    func looksLike(_ text: String) -> Bool   // for untagged subtitle files
-    func tokenize(_ line: String) -> [Token] // longest-match (ja, zh) or whitespace + punctuation (es)
-    func lookup(_ term: String) -> [DictResult]
-    func reading(for word: String) -> String?   // kana, pinyin, or nil
-    var readingName: String? { get }        // "furigana", "pinyin"
-    var speechLocale: String { get }         // "ja-JP", "zh-CN", "es-ES"
-    var levelScale: [String] { get }         // JLPT N5…N1, HSK 1…6, CEFR A1…C2
-    var teacherPrompt: String { get }        // the language-specific part of the AI prompts
-}
-```
+Everything specific to one language is behind `protocol LanguagePack` (`Sources/DualSubPlayer/Languages/Language.swift`):
 
-What each language would need:
+| Part | What it does | Japanese pack | Generic pack (any other language) |
+| --- | --- | --- | --- |
+| `looksLike`, `isLearningChar` | Untagged subtitle detection, which characters are clickable | kana/kanji share | `NLLanguageRecognizer`, letters |
+| `cleanSubtitle` | Clean-up of the learning-language line | inline readings like 奴(やつ) removed | none |
+| `tokenize` | Clickable words | JMdict longest match + deinflection | `NLTokenizer` |
+| `dictionary` | Lookup card | JMdict (bundled) | none: the card points to Explain |
+| `reading`, `readingName` | Line above the subtitle | furigana | none |
+| `level`, `levelScaleName`, `learnerLevels` | Levels and *My level* | JLPT N5–N1 | Beginner … Advanced (for the AI only) |
+| `vocabCandidates` | Episode Prep word pool, *All* tab | dictionary words, basic-word and grammar filters | content words and dictionary forms via `NLTagger` where macOS has a model, else words of 4+ letters |
+| `grammarPatterns`, `grammarPreScan` | *Patterns* tab, hints for the grammar list | ~40 regex detectors | none (the AI reads the script) |
+| `hasNaturalVoice`, `preferredVoices`, `sampleSentence` | Pronunciation | VOICEVOX, Kyoko / Otoya | best installed Apple voice for the language |
+| `promptValues` | Slots in the shared AI prompts | registers, JLPT levels, grammar examples | generic wording, CEFR levels |
+| `dataDescription` | Settings ▸ Languages | dictionary size and sources | "AI only" |
 
-- **Mandarin**: [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cedict) (CC BY-SA) as the dictionary, with
-  pinyin as the reading shown above the line; the longest-match tokenizer already fits; no conjugation; simplified and
-  traditional forms; HSK levels; Apple's `zh-CN` / `zh-TW` voices.
-- **Spanish**: a Wiktionary-derived dictionary (for example from kaikki.org, CC BY-SA); split on spaces and
-  punctuation; lemmatise verb forms (Apple's NaturalLanguage framework can lemmatise Spanish); no reading line;
-  CEFR levels; `es-ES` / `es-MX` voices.
+`Languages.all` is the registry of language names, file/track tags and voice locales. `Languages.pack` returns the
+pack for the current learning language.
 
-## Suggested order
+## AI prompts
 
-1. Turn `SubLang` into target / native and move the tag lists, labels and speech locale into the language bundle.
-2. Make the dictionary and tokenizer pluggable behind the protocol, keeping JMdict as the Japanese one.
-3. Parameterise the AI prompts (language name, level scale, examples). Keep the Japanese grammar pre-scan as a
-   Japanese-only extra.
-4. Add Mandarin first: its tokenizer is the same kind as Japanese, so it tests the abstraction with the least new code.
+Every prompt (translate, Explain, Episode Prep words and grammar) is a template filled by `Prompts.fill`: `{LEARN}`,
+`{SUPPORT}`, `{LEVEL}`, `{N}` and the pack's slots (`{REGISTERS}`, `{GRAMMAR_ORDER}`, `{READING}`, `{LEVELS}` …, see
+`Prompts.defaults`). A pack's `NOTES` value is appended to every prompt. AI caches include the language pair, except
+for Japanese → English, so older caches stay valid.
+
+## Saved per language
+
+Known words (`knownWords.<code>`), known grammar (`knownGrammar.<code>`), My level (`learnerLevel.<code>`) and the
+lookup history (`lookups.<code>.json`) are keyed by the learning language. Data from before languages were
+configurable was Japanese and is copied to the `.ja` keys on first launch (`Languages.migrate()`).
+
+## Adding a language pack
+
+1. Create `Languages/<Language>/<Language>Pack.swift` with a type that conforms to `LanguagePack`, and return it from
+   `Languages.pack(for:)`.
+2. Put its data (dictionary, level lists) behind a download on first use rather than in the app bundle, and list its
+   license in the README.
+3. Run the self-tests against the new pack and Japanese (see CLAUDE.md), and `--baseline` before/after on Japanese
+   episodes to prove nothing changed there.
+
+Ideas for next packs:
+
+- **Spanish**: a Wiktionary-derived dictionary (for example from kaikki.org, CC BY-SA), lemmatisation, CEFR levels.
+- **Mandarin**: [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cedict) (CC BY-SA), pinyin as the reading,
+  HSK levels; simplified or traditional characters follow the subtitle file.

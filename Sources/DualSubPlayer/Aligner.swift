@@ -125,27 +125,27 @@ enum Aligner {
     /// Combines the audio and English-subtitle estimates into one decision.
     /// English fansub cues start a little before speech; that lead is measured
     /// from the English track and reproduced for Japanese.
-    static func decideJapaneseOffset(ja: [Cue], en: [Cue]?, envelope: [Float]) -> Decision {
-        let jaAudio = alignToAudio(ja, envelope: envelope)
-        let enAudio = en.flatMap { alignToAudio($0, envelope: envelope) }
-        let jaEn = en.flatMap { alignToTrack(ja, reference: $0) }
-        let lead = (enAudio?.confidence ?? 0) >= 0.5 ? enAudio!.offset : 0.22
-        let fromAudio = jaAudio.map { $0.offset - lead }
-        let log = "jaAudio=\(jaAudio.map(\.description) ?? "-") enAudio=\(enAudio.map(\.description) ?? "-") jaEn=\(jaEn.map(\.description) ?? "-")"
+    static func decideLearningOffset(learn: [Cue], support: [Cue]?, envelope: [Float]) -> Decision {
+        let learnAudio = alignToAudio(learn, envelope: envelope)
+        let supportAudio = support.flatMap { alignToAudio($0, envelope: envelope) }
+        let learnSupport = support.flatMap { alignToTrack(learn, reference: $0) }
+        let lead = (supportAudio?.confidence ?? 0) >= 0.5 ? supportAudio!.offset : 0.22
+        let fromAudio = learnAudio.map { $0.offset - lead }
+        let log = "jaAudio=\(learnAudio.map(\.description) ?? "-") enAudio=\(supportAudio.map(\.description) ?? "-") jaEn=\(learnSupport.map(\.description) ?? "-")"
         var value: Double?
         var how = ""
-        if let a = fromAudio, let b = jaEn?.offset, abs(a - b) <= 0.25 {
-            value = (a + b) / 2; how = "audio and English subtitles agree"
-        } else if let b = jaEn, b.confidence >= 0.45 {
-            value = b.offset; how = "matched to English subtitles"
-        } else if let a = jaAudio, let f = fromAudio, a.confidence >= 0.45 {
+        if let a = fromAudio, let b = learnSupport?.offset, abs(a - b) <= 0.25 {
+            value = (a + b) / 2; how = "audio and \(Languages.supportName) subtitles agree"
+        } else if let b = learnSupport, b.confidence >= 0.45 {
+            value = b.offset; how = "matched to \(Languages.supportName) subtitles"
+        } else if let a = learnAudio, let f = fromAudio, a.confidence >= 0.45 {
             value = f; how = "matched to the speech"
         }
-        guard let v = value else { return Decision(offsetMs: nil, note: "Couldn't detect the Japanese timing reliably; adjust with [ and ]", log: log) }
+        guard let v = value else { return Decision(offsetMs: nil, note: "Couldn't detect the \(Languages.learnName) timing reliably; adjust with [ and ]", log: log) }
         var ms = Int((v * 10).rounded()) * 100   // round to 0.1 s
         if abs(ms) < 300 { ms = 0 }
-        let note = ms == 0 ? "Japanese timing looks right (\(how))"
-            : String(format: "Japanese auto-aligned %@%.1f s (%@)", ms < 0 ? "−" : "+", abs(Double(ms)) / 1000, how)
+        let note = ms == 0 ? "\(Languages.learnName) timing looks right (\(how))"
+            : String(format: "%@ auto-aligned %@%.1f s (%@)", Languages.learnName, ms < 0 ? "−" : "+", abs(Double(ms)) / 1000, how)
         return Decision(offsetMs: ms, note: note, log: log)
     }
 }

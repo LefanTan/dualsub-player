@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AVFoundation
 
 /// Automated smoke test used during development (see DUALSUB_SELFTEST in App.swift).
@@ -25,8 +26,8 @@ enum SelfTest {
         wait(1.5) {
             m.player.pause()
             shot("main")
-            if let ja = m.jaLine, let r = ja.range(of: "京都") {
-                m.select(line: ja, lineIndex: 0, start: ja.distance(from: ja.startIndex, to: r.lowerBound), length: 2)
+            if let learn = m.learnLine, let r = learn.range(of: "京都") {
+                m.select(line: learn, lineIndex: 0, start: learn.distance(from: learn.startIndex, to: r.lowerBound), length: 2)
             }
             wait(1.0) {
                 shot("lookup")
@@ -70,7 +71,7 @@ enum SelfTest {
             frame(step); wait(step) { every(step, times - 1, then) }
         }
         @MainActor func ready(_ k: Int, _ go: @escaping () -> Void) {   // wait for embedded English to be extracted
-            if m.sources[.en] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
+            if m.sources[.support] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
         }
         ready(0) {
         m.seek(to: t0)
@@ -78,8 +79,8 @@ enum SelfTest {
         wait(1.0) {
             every(0.2, Int(play / 0.2)) {
                 m.player.pause()
-                if let ja = m.jaLine, let r = ja.range(of: word) {
-                    m.select(line: ja, lineIndex: 0, start: ja.distance(from: ja.startIndex, to: r.lowerBound), length: word.count)
+                if let learn = m.learnLine, let r = learn.range(of: word) {
+                    m.select(line: learn, lineIndex: 0, start: learn.distance(from: learn.startIndex, to: r.lowerBound), length: word.count)
                 }
                 wait(0.8) {
                     frame(2.2)
@@ -90,7 +91,7 @@ enum SelfTest {
                             wait(0.5) {
                                 frame(3.0)
                                 try? list.write(toFile: dir + "/concat.txt", atomically: true, encoding: .utf8)
-                                log("demo frames: \(n), ja=\(m.jaLine ?? "-") en=\(m.enLine ?? "-")"); log("done")
+                                log("demo frames: \(n), ja=\(m.learnLine ?? "-") en=\(m.supportLine ?? "-")"); log("done")
                             }
                             return
                         }
@@ -107,24 +108,26 @@ enum SelfTest {
         let m = PlayerModel.shared
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_SCREENSHOTS"] { screenshots(dir); return }
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_DEMO"] { demo(dir); return }
+        if let dir = ProcessInfo.processInfo.environment["DUALSUB_SETTINGS_SHOTS"] { settingsShots(dir); return }
+        if ProcessInfo.processInfo.environment["DUALSUB_TEST_LANG"] == "1" { languageTest(out); return }
         let seekTo = Double(ProcessInfo.processInfo.environment["DUALSUB_SEEK"] ?? "88") ?? 88
         log("windows: \(NSApp.windows.map { "\($0.title) visible=\($0.isVisible) \($0.frame)" })")
         log("current: \(m.current?.name ?? "nil"), item: \(m.player.currentItem != nil), duration: \(m.duration), status: \(m.status ?? "-"), error: \(m.errorMessage ?? "-")")
-        log("sources: ja=\(m.sources[.ja]?.tag ?? "") en=\(m.sources[.en]?.tag ?? ""), embedded=\(m.embedded.map(\.label))")
+        log("sources: ja=\(m.sources[.learn]?.tag ?? "") en=\(m.sources[.support]?.tag ?? ""), embedded=\(m.embedded.map(\.label))")
         m.player.play()
         m.seek(to: seekTo)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             MainActor.assumeIsolated {
-                log("offsets: ja=\(m.jaOffsetMs)ms en=\(m.enOffsetMs)ms note=\(m.offsetNote ?? "-")")
-                log("t=\(m.time) playing=\(m.isPlaying) ja=\(m.jaLine ?? "nil") | en=\(m.enLine ?? "nil")")
-                if let ja = m.jaLine {
-                    let row = ja.components(separatedBy: "\n").last!
+                log("offsets: ja=\(m.learnOffsetMs)ms en=\(m.supportOffsetMs)ms note=\(m.offsetNote ?? "-")")
+                log("t=\(m.time) playing=\(m.isPlaying) ja=\(m.learnLine ?? "nil") | en=\(m.supportLine ?? "nil")")
+                if let learn = m.learnLine {
+                    let row = learn.components(separatedBy: "\n").last!
                     let toks = Languages.pack.tokenize(row)
                     log("tokens: \(toks.map(\.text))")
                     let idx = Int(ProcessInfo.processInfo.environment["DUALSUB_TOKEN"] ?? "0") ?? 0
                     if let tok = toks.filter(\.isWord).dropFirst(idx).first {
-                        let base = ja.count - row.count
-                        m.select(line: ja, lineIndex: 0, start: base + tok.offset, length: tok.text.count)
+                        let base = learn.count - row.count
+                        m.select(line: learn, lineIndex: 0, start: base + tok.offset, length: tok.text.count)
                         log("clicked '\(tok.text)' → query '\(m.lookupQuery)', \(m.results.count) results, first: \(m.results.first.map { "\($0.headword) [\($0.reading ?? "")] \($0.entry.senses.first?.g.joined(separator: "; ") ?? "")" } ?? "none"), playing=\(m.isPlaying)")
                     }
                 }
@@ -163,17 +166,17 @@ enum SelfTest {
         _ = KeyHandler.handle(key("", 123)); let t5 = m.time
         log(String(format: "keys: start %.2f, D→%.2f, D→%.2f, A→%.2f, →%.2f, ←%.2f", t0, t1, t2, t3, t4, t5))
         arrowRegression()
-        _ = KeyHandler.handle(key("s", 1)); log(String(format: "S→%.2f ja=%@", m.time, m.jaLine ?? "nil"))
-        _ = KeyHandler.handle(key("j", 38)); let ja = m.showJA
+        _ = KeyHandler.handle(key("s", 1)); log(String(format: "S→%.2f ja=%@", m.time, m.learnLine ?? "nil"))
+        _ = KeyHandler.handle(key("j", 38)); let learn = m.showLearn
         _ = KeyHandler.handle(key("j", 38))
-        _ = KeyHandler.handle(key("e", 14)); let en = m.showEN
+        _ = KeyHandler.handle(key("e", 14)); let support = m.showSupport
         _ = KeyHandler.handle(key("e", 14))
         let wasPlaying = m.isPlaying
         _ = KeyHandler.handle(key(" ", 49))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             MainActor.assumeIsolated {
-                log("J toggled showJA→\(ja), E toggled showEN→\(en); space: playing \(wasPlaying)→\(m.isPlaying)")
-                guard let line = m.tracks[.ja]?.cues.first(where: { $0.start > m.time + 5 })?.text, let c = m.cue(for: line) else { log("done"); return }
+                log("J toggled showJA→\(learn), E toggled showEN→\(support); space: playing \(wasPlaying)→\(m.isPlaying)")
+                guard let line = m.tracks[.learn]?.cues.first(where: { $0.start > m.time + 5 })?.text, let c = m.cue(for: line) else { log("done"); return }
                 let back = m.time
                 m.playOriginal(line: line)
                 let mid = m.time
@@ -205,8 +208,8 @@ enum SelfTest {
             log("DISMISS SKIP: no window"); return
         }
         func openCard() -> Bool {
-            guard let ja = m.jaLine, !ja.isEmpty else { return false }
-            m.select(line: ja, lineIndex: 0, start: 0, length: 1)
+            guard let learn = m.learnLine, !learn.isEmpty else { return false }
+            m.select(line: learn, lineIndex: 0, start: 0, length: 1)
             content.layoutSubtreeIfNeeded()
             return m.lookupOpen
         }
@@ -257,8 +260,8 @@ enum SelfTest {
     static func prepTabs(_ out: String) {
         let m = PlayerModel.shared
         m.closeLookup(); m.player.pause()
-        if let ja = m.jaLine, let tok = Languages.pack.tokenize(ja).first(where: \.isWord) {
-            m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count); m.recordLookup()
+        if let learn = m.learnLine, let tok = Languages.pack.tokenize(learn).first(where: \.isWord) {
+            m.select(line: learn, lineIndex: 0, start: tok.offset, length: tok.text.count); m.recordLookup()
         }
         m.closeLookup()
         m.openVocab(regenerate: ProcessInfo.processInfo.environment["DUALSUB_PREP_REGEN"] == "1")
@@ -280,9 +283,9 @@ enum SelfTest {
                         snapshot(out + ".grammar.png")
                         // Small pool: a 2-line "episode" must still give a list, not an error.
                         Task {
-                            let ja = [Cue(start: 1, end: 3, text: "京都に行ってみたい"), Cue(start: 4, end: 6, text: "紅葉が見頃らしい")]
+                            let learn = [Cue(start: 1, end: 3, text: "京都に行ってみたい"), Cue(start: 4, end: 6, text: "紅葉が見頃らしい")]
                             do {
-                                let r = try await EpisodeVocab.run(video: URL(fileURLWithPath: "/tmp/tiny.mkv"), ja: ja, en: nil, known: [], count: 20) { _ in }
+                                let r = try await EpisodeVocab.run(video: URL(fileURLWithPath: "/tmp/tiny.mkv"), learn: learn, support: nil, known: [], count: 20) { _ in }
                                 log(r.words.isEmpty ? "SMALL POOL FAIL: no words" : "SMALL POOL PASS: \(r.words.count) words from 2 lines (\(r.words.map(\.word).joined(separator: ", ")))")
                             } catch { log("SMALL POOL FAIL: \(error.localizedDescription)") }
                             log("done")
@@ -298,7 +301,7 @@ enum SelfTest {
         let m = PlayerModel.shared
         m.closeLookup(); m.player.pause()
         guard Voicevox.shared.usable else { log("VOICEVOX SKIP: state \(Voicevox.shared.state)"); log("done"); return }
-        var clips = ["今日はいい天気ですね。", "たべる", m.jaLine ?? "京都に行ってみたい"]
+        var clips = ["今日はいい天気ですね。", "たべる", m.learnLine ?? "京都に行ってみたい"]
         func next() {
             guard !clips.isEmpty else { log("done"); return }
             let text = clips.removeFirst()
@@ -330,13 +333,13 @@ enum SelfTest {
         if Speech.shared.lastRequest != "たべる" { fails.append("P on lookup spoke \(Speech.shared.lastRequest ?? "nothing") (want たべる)") }
         if !Voicevox.shared.usable, Speech.shared.last?.language != Languages.learningInfo.voiceLocale { fails.append("voice language \(Speech.shared.last?.language ?? "-")") }
         m.closeLookup()
-        if let ja = m.jaLine {
-            Speech.shared.speak(ja); Speech.shared.stop()
+        if let learn = m.learnLine {
+            Speech.shared.speak(learn); Speech.shared.stop()
             if Speech.shared.lastRequest?.contains(where: Languages.pack.isLearningChar) != true { fails.append("line speech text not Japanese") }
         }
-        let head = MarkdownExplanation.japaneseHead("**ひき肉** (ひきにく) — ground meat")
+        let head = MarkdownExplanation.learningHead("**ひき肉** (ひきにく) — ground meat")
         if head?.0 != "ひき肉" || head?.1 != "ひきにく" { fails.append("japaneseHead parse \(String(describing: head))") }
-        if MarkdownExplanation.japaneseHead("**Translation:** hi") != nil { fails.append("japaneseHead matched English") }
+        if MarkdownExplanation.learningHead("**Translation:** hi") != nil { fails.append("japaneseHead matched English") }
         log("voice: \(Speech.voiceDescription) [\(Speech.shared.last?.voice ?? "-")]")
 
         log(fails.isEmpty ? "SPEECH PASS: P speaks lookup reading たべる with ja-JP voice; lines and Explain bullets speakable" : "SPEECH FAIL: " + fails.joined(separator: "; "))
@@ -383,10 +386,10 @@ enum SelfTest {
                                      characters: t.chars, charactersIgnoringModifiers: t.chars == "}" ? "]" : t.chars,
                                      isARepeat: false, keyCode: t.code)!
             if t.chars == "f" || t.code == 53 { continue }   // F: checked below (animation); Esc: checked with ?   // full screen: checked separately below (animation)
-            let wasJA = m.showJA, ja = m.jaOffsetMs, en = m.enOffsetMs, playing = m.isPlaying
+            let wasJA = m.showLearn, learn = m.learnOffsetMs, support = m.supportOffsetMs, playing = m.isPlaying
             if !KeyHandler.handle(e) { unhandled.append(s.keys) }
             // undo side effects
-            m.showJA = wasJA; m.adjustOffset(.ja, by: ja - m.jaOffsetMs); m.adjustOffset(.en, by: en - m.enOffsetMs)
+            m.showLearn = wasJA; m.adjustOffset(.learn, by: learn - m.learnOffsetMs); m.adjustOffset(.support, by: support - m.supportOffsetMs)
             if m.isPlaying != playing { m.togglePlay() }
             m.closeExplain(); m.closeVocab(); m.showShortcuts = false; Speech.shared.stop()
         } }
@@ -399,7 +402,7 @@ enum SelfTest {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated {
             if NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) }) != wasFS { _ = KeyHandler.handle(key("f", 3)) }
             m.player.pause()
-            if let ja = m.jaLine, let tok = Languages.pack.tokenize(ja).first(where: \.isWord) { m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count) }
+            if let learn = m.learnLine, let tok = Languages.pack.tokenize(learn).first(where: \.isWord) { m.select(line: learn, lineIndex: 0, start: tok.offset, length: tok.text.count) }
             m.showShortcuts = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated {
                 // Toolbar buttons: the tooltip lives on the NSToolbarItem. (SwiftUI's .help elsewhere isn't visible
@@ -452,7 +455,7 @@ enum SelfTest {
                     log("after V: playing=\(m.isPlaying)")
                     if let e = st?.result?.words.first?.examples.first {
                         m.jump(to: e)
-                        log(String(format: "jump to example %.2f → time %.2f (ja offset %d ms)", e.start, m.time, m.jaOffsetMs))
+                        log(String(format: "jump to example %.2f → time %.2f (ja offset %d ms)", e.start, m.time, m.learnOffsetMs))
                     }
                     _ = KeyHandler.handle(key("v", 9))
                     log("V again → panel \(m.vocabState == nil ? "closed" : "still open")")
@@ -472,7 +475,7 @@ enum SelfTest {
         m.closeLookup()
         _ = KeyHandler.handle(cmdC)
         log("⌘C without selection → pasteboard: \(NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " / ") ?? "nil")")
-        if let ja = m.jaLine { m.selectRange(line: ja, lineIndex: 0, start: 1, length: 4) }
+        if let learn = m.learnLine { m.selectRange(line: learn, lineIndex: 0, start: 1, length: 4) }
         _ = KeyHandler.handle(cmdC)
         log("⌘C after drag-style range select → pasteboard: \(NSPasteboard.general.string(forType: .string) ?? "nil")")
         m.closeLookup()
@@ -499,11 +502,11 @@ enum SelfTest {
     static func selectTests(_ out: String) {
         let m = PlayerModel.shared
         m.closeLookup()
-        guard let ja = m.jaLine, let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }),
+        guard let learn = m.learnLine, let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 300 }),
               let content = w.contentView else { log("select: no line/window"); log("done"); return }
-        let frames = JapaneseLine.debugFrames
-        let chars = Array(ja)
-        log("select: line=\(ja.replacingOccurrences(of: "\n", with: " / ")) frames=\(frames.count) rows y=\(Set(frames.values.map { Int($0.midY) }).sorted())")
+        let frames = LearningLine.debugFrames
+        let chars = Array(learn)
+        log("select: line=\(learn.replacingOccurrences(of: "\n", with: " / ")) frames=\(frames.count) rows y=\(Set(frames.values.map { Int($0.midY) }).sorted())")
         func pt(_ i: Int, dx: CGFloat = 0) -> NSPoint {
             let f = frames[i]!
             return NSPoint(x: f.midX + dx, y: content.bounds.height - f.midY)   // SwiftUI global (top-left) → window (bottom-left)
@@ -550,6 +553,93 @@ enum SelfTest {
                 } }
             } }
         } }
+    }
+
+    /// DUALSUB_SETTINGS_SHOTS=<dir>: one PNG per Settings tab (settings-<tab>.png).
+    static func settingsShots(_ dir: String) {
+        let m = PlayerModel.shared
+        var tabs = SettingsTab.allCases
+        func next() {
+            guard let t = tabs.first else { log("done"); return }
+            tabs.removeFirst()
+            UserDefaults.standard.set(t.rawValue, forKey: "settingsTab")
+            let host = NSHostingView(rootView: SettingsView().environmentObject(m))
+            host.frame = NSRect(x: 0, y: 0, width: 600, height: 560)
+            let w = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            w.title = "Settings"
+            w.contentView = host
+            w.orderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                MainActor.assumeIsolated {
+                    let id = CGWindowID(w.windowNumber)
+                    if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, id, [.boundsIgnoreFraming, .bestResolution]) {
+                        let out = dir + "/settings-\(t.rawValue).png"
+                        try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                        log("saved \(out)")
+                    }
+                    w.orderOut(nil)
+                    next()
+                }
+            }
+        }
+        next()
+    }
+
+    /// DUALSUB_TEST_LANG=1 (with DUALSUB_AI_MOCK=1, on a folder whose subtitles are <name>.es.srt + <name>.en.srt):
+    /// the folder is offered as Spanish, accepting switches the roles, and lookup, prompts, voice and Episode Prep
+    /// follow the learning language without a language pack. Restores the folder's pair at the end.
+    static func languageTest(_ out: String) {
+        let m = PlayerModel.shared
+        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
+        var fails = 0
+        func check(_ name: String, _ ok: Bool, _ detail: String) { log("\(name) \(ok ? "PASS" : "FAIL"): \(detail)"); if !ok { fails += 1 } }
+        let s = m.languageSuggestion
+        check("LANG DETECT", s?.learning == "es" && s?.support == "en", "suggested \(s?.label ?? "nothing") (default \(Languages.defaultPair.label))")
+        guard let s else { log("done"); return }
+        m.setFolderPair(s)
+        after(2.5) {
+            m.player.pause(); m.seek(to: 10)
+            after(1.2) {
+                check("LANG ROLES", Languages.learning == "es" && (m.learnLine ?? "").contains("Kioto") && (m.supportLine ?? "").contains("Kyoto"),
+                      "learning=\(Languages.learning) top='\(m.learnLine ?? "nil")' bottom='\(m.supportLine ?? "nil")'")
+                check("LANG LABELS", SubLang.learn.label == "Spanish" && Languages.learnTag == "ES", "toggles \(Languages.learnTag)/\(Languages.supportTag), roles \(SubLang.learn.label)/\(SubLang.support.label)")
+                if let line = m.learnLine, let tok = Languages.pack.tokenize(line).first(where: { $0.text == "Kioto" }) {
+                    m.select(line: line, lineIndex: 0, start: tok.offset, length: tok.text.count)
+                    check("LANG LOOKUP", m.lookupQuery == "Kioto" && m.results.isEmpty, "query '\(m.lookupQuery)', \(m.results.count) dictionary results (no Spanish dictionary: the card offers Explain)")
+                } else { check("LANG LOOKUP", false, "no token Kioto in \(Languages.pack.tokenize(m.learnLine ?? "").map(\.text))") }
+                m.closeLookup()
+                let prompts = [Prompts.explainInstructions, Prompts.translateInstructions(title: "t"), EpisodeVocab.instructions(count: 5), EpisodeGrammar.instructions(count: 5)]
+                let leaks = ["Japanese", "JMdict", "hiragana", "N5", "〜", "kanji"].filter { w in prompts.contains { $0.contains(w) } }
+                check("LANG PROMPTS", prompts.allSatisfy { $0.contains("Spanish") } && leaks.isEmpty && !prompts.contains { $0.contains("{") && $0.contains("}") && $0.range(of: "\\{[A-Z_]+\\}", options: .regularExpression) != nil },
+                      "all 4 prompts name Spanish; Japanese-only words found: \(leaks.isEmpty ? "none" : leaks.joined(separator: ", "))")
+                Speech.shared.speak("Hola")
+                after(0.5) {
+                    check("LANG VOICE", Speech.shared.last?.language.hasPrefix("es") == true, "spoke with \(Speech.shared.last?.language ?? "nil") (\(Speech.voiceDescription))")
+                    Speech.shared.stop()
+                    m.openVocab(regenerate: true)
+                    after(4) {
+                        let st = m.vocabState
+                        check("LANG PREP", (st?.result?.words.count ?? 0) > 0 && (st?.allWords?.count ?? 0) > 0 && st?.error == nil,
+                              "key words \(st?.result?.words.count ?? -1) [\(st?.result?.words.prefix(5).map(\.word).joined(separator: ", ") ?? "")], all words \(st?.allWords?.count ?? -1), patterns \(st?.allPatterns?.count ?? -1), error \(st?.error ?? "none")")
+                        snapshot(out + ".prep.png")
+                        m.closeVocab()
+                        m.seek(to: 10)
+                        after(1) {
+                            m.explainCurrentLine()
+                            after(3) {
+                                let text = m.explainState?.text ?? ""
+                                check("LANG EXPLAIN", !text.isEmpty && m.explainState?.error == nil, "\(text.prefix(80).replacingOccurrences(of: "\n", with: " "))…")
+                                snapshot(out)
+                                m.closeExplain()
+                                if let f = m.folder { Languages.setPair(nil, forFolder: f.path) }
+                                log(fails == 0 ? "LANG ALL PASS" : "LANG \(fails) FAILED")
+                                log("done")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     static func snapshot(_ out: String) {

@@ -2,22 +2,39 @@
 
 Technical notes moved from the README. Everything here describes the current code.
 
+## Languages
+
+DualSub has two roles: the **learning language** (top line; looked up, explained, prepped) and **your language**
+(bottom line; translations and explanations are written in it). Settings ▸ Languages sets the default pair, and a
+folder can have its own (saved by folder path). When a folder opens without a pair of its own, DualSub reads the
+language tags in its subtitle file names (and, for MKV files, the subtitle and audio track languages); if none is the
+learning language but another language other than yours is there, a banner offers to switch that folder.
+
+Everything specific to one language lives in a **language pack** (`Sources/DualSubPlayer/Languages/`): tokenizer,
+dictionary, readings, level scale, Episode Prep word filters, grammar detectors, voice, subtitle clean-up and the
+language-specific parts of the AI prompts. Japanese has a full pack. Any other language uses the generic pack:
+Apple's tokenizer (and its tagger for content words and dictionary forms where macOS has one), no dictionary (the
+lookup card points to Explain), no level scale, Apple's voice for the language, and the same AI features. Known
+words, known grammar, My level and the lookup history are saved per learning language. See
+[multi-language.md](multi-language.md).
+
 ## Features
 
 - **Open any folder** (File ▸ Open Folder…, ⌘O, or drag a folder/video onto the window).
   Videos are listed in a sidebar; the last folder, last video and playback position per video are remembered.
-- **Subtitle auto-detection** by filename: `<video>.ja.srt|ass|vtt` (also `.jpn`, `.jp`) and
-  `<video>.en.*` (also `.eng`); untagged `<video>.srt` is classified by its content.
+- **Subtitle auto-detection** by filename: `<video>.<tag>.srt|ass|vtt`, where the tag is a two- or three-letter code
+  or the English name of a language (`.ja`, `.jpn`, `.es`, `.spa`, `.en`, `.eng`, `.english` …); files in a language
+  that is neither the learning language nor yours are ignored. Untagged `<video>.srt` is classified by its content.
   Embedded MKV text tracks (ASS/SSA/SRT/WebVTT) are offered as a fallback, and you can load any file per language.
 - **MKV playback without bundled codecs**: a small built-in Matroska demuxer copies the H.264/HEVC video and
   AAC/AC-3 audio packets into an MP4 with `AVAssetWriter` (no re-encoding; ~1 s for a 150 MB episode),
   cached in `~/Library/Caches/DualSubPlayer/remux`, then played with AVPlayer. The next episode is prepared in the background.
   For other codecs it falls back to an installed `ffmpeg` (Homebrew) if present.
-- **Own subtitle rendering**: Japanese line on top, English below in a smaller font. ASS tags are stripped; OP/ED
+- **Own subtitle rendering**: the learning-language line on top, yours below in a smaller font. ASS tags are stripped; OP/ED
   song lyrics, romaji, signs/typesetting and titles are filtered by style name. Per-language show/hide, ±100 ms timing
   offsets and font sizes in the subtitle settings popover.
-- **Word lookup**: the Japanese line is tokenized (NLTokenizer). Click a word → playback pauses and a card shows the
-  reading, part of speech and English meanings, with deinflection of verb/adjective conjugations
+- **Word lookup**: the learning-language line is tokenized (NLTokenizer). Click a word → playback pauses and a card
+  shows, for Japanese, the reading, part of speech and English meanings, with deinflection of verb/adjective conjugations
   (e.g. 忘れてた → 忘れる « -te iru « past). Drag across any characters, also across the line break of a
   two-line subtitle; double-click a word; triple-click for the whole subtitle; shift-click or ⇧← / ⇧→ to
   extend the selection; or type into the lookup field. Buttons to copy the line and to search jisho.org. Optional: pause when hovering the subtitles,
@@ -26,12 +43,12 @@ Technical notes moved from the README. Everything here describes the current cod
 ## AI translation and grammar
 
 - **Pronunciation:** 🔊 buttons on dictionary entries, Explain (the line and each bold word) and Vocab cards
-  speak with the best installed Japanese voice (reading in kana, so kanji aren't misread); right-click for slow.
+  speak with the best installed Apple voice for the learning language (for Japanese the reading in kana, so kanji aren't misread); right-click for slow.
   Explain's *Play original* replays the line's audio from the episode and returns to where you were.
   Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
 - **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
 - **Episode Prep (V, or the 📖 あ button)** has up to four tabs. *Key words* lists the words most worth learning (20 by default; change it in Settings or the panel's model menu) before you watch: the app
-  scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
+  scans every learning-language subtitle line for dictionary words (Japanese) or content words (other languages) (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
   short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
   Lists are saved per episode; *Regenerate* redoes one (the `--vocab` command line prints one as Markdown). Settings can prepare the next episode's
@@ -45,7 +62,7 @@ Technical notes moved from the README. Everything here describes the current cod
   *All* lists every word the dictionary finds in the episode in order of first appearance (no AI, about a second),
   with a filter box; known words are dimmed. *Review* appears once you look something up: every word you clicked
   or dragged in this episode, with the line it was in (saved in `lookups.json`).
-  *My Japanese level* (Settings) goes into the AI prompts so they skip easier items; Beginner also shows basic
+  *My level* (Settings ▸ Languages) goes into the AI prompts so they skip easier items; Beginner also shows basic
   words in *All*. Words get JLPT levels from `Resources/jlpt.tsv` (Jonathan Waller's lists, CC BY): *All* and the
   lookup card show N5–N1 tags, *All* hides words at or below your level (a checkbox shows them), and Key words skips them
   unless the episode has too few words left. Words not on the lists (names, rare or specialised words) stay untagged.
@@ -54,10 +71,10 @@ Technical notes moved from the README. Everything here describes the current cod
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
   Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
   `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
-- **Translate with AI** (Subtitles menu) translates the whole Japanese track, in chunks of 150 lines
+- **Translate with AI** (Subtitles menu) translates the whole learning-language track into your language, in chunks of 150 lines
   with the full script as context (3 chunks in parallel, cancellable), and saves `<video>.en.ai.srt` next to the
-  video. That file becomes the default English track; the original English stays selectable. It follows the
-  Japanese timing offset.
+  video. That file becomes the default track for your language; the original stays selectable. It follows the
+  learning-language timing offset.
 - **Backend** (DualSub Player ▸ Settings): by default the app runs the Claude Code CLI (`claude -p`, no tools,
   from a temp folder, no user settings, MCP servers or CLAUDE.md) so requests use your Claude subscription. It
   finds `claude` on your PATH, or the copy that ships inside the Claude desktop app
@@ -66,8 +83,8 @@ Technical notes moved from the README. Everything here describes the current cod
 
 ## Copying
 
-⌘C copies the selected words (or the current Japanese line). Drag across Japanese characters to select a phrase,
-across both rows if needed (it's looked up when you let go); right-click either line for Copy Japanese / English / Both.
+⌘C copies the selected words (or the current learning-language line). Drag across the characters to select a phrase,
+across both rows if needed (it's looked up when you let go); right-click either line to copy one line or both.
 
 
 ## Shortcuts and tooltips

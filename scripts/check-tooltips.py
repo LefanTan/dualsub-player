@@ -11,7 +11,7 @@ import re, sys, pathlib
 CONTROL = re.compile(r'(?<![\w.])(Button|Toggle|Picker|Slider|Stepper|SettingsLink)\s*[({]')
 root = pathlib.Path(__file__).resolve().parent.parent / "Sources" / "DualSubPlayer"
 missing = []
-for f in sorted(root.glob("*.swift")):
+for f in sorted(root.rglob("*.swift")):
     if f.name in ("App.swift", "SelfTest.swift"):
         continue
     lines = f.read_text().splitlines()

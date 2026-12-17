@@ -24,6 +24,8 @@ enum LearnerLevel: String, CaseIterable, Identifiable {
         }
     }
 
+    var short: String { self == .beginner ? "Beginner" : self == .n2 ? "N2+" : rawValue.uppercased() }
+
     /// Fills "A learner (…)" in the Episode Prep prompts.
     var promptDescription: String {
         switch self {
@@ -48,6 +50,7 @@ struct EpisodeWord: Identifiable, Equatable {
     var common: Bool
     var count: Int
     var first: VocabExample          // first line it appears in
+    var jlpt: Int?                   // 5 = N5 … 1 = N1, nil if not on the JLPT lists
 }
 
 /// One grammar pattern or conjugation found in the episode.
@@ -61,13 +64,14 @@ struct PatternHit: Identifiable, Equatable {
 enum EpisodeCoverage {
     /// Every non-trivial word, in order of first appearance (known words included; the panel dims them).
     static func words(ja: [Cue], en: [Cue]?) -> [EpisodeWord] {
-        let cands = EpisodeVocab.candidates(ja: ja, known: [], limit: .max)
+        let cands = EpisodeVocab.candidates(ja: ja, known: [], limit: .max, hideEasy: false)
         return cands.compactMap { c -> EpisodeWord? in
             guard let ci = c.cues.first else { return nil }
             let cue = ja[ci]
             return EpisodeWord(id: c.id, word: c.headword, reading: c.reading == c.headword ? nil : c.reading,
                                gloss: c.glosses.prefix(2).joined(separator: "; "), forms: c.forms, common: c.common, count: c.count,
-                               first: VocabExample(ja: EpisodeVocab.clean(cue.text), en: EpisodeVocab.english(for: cue, in: en), start: cue.start))
+                               first: VocabExample(ja: EpisodeVocab.clean(cue.text), en: EpisodeVocab.english(for: cue, in: en), start: cue.start),
+                               jlpt: c.jlpt)
         }
         .sorted { $0.first.start != $1.first.start ? $0.first.start < $1.first.start : $0.id < $1.id }
     }
@@ -225,4 +229,63 @@ extension PlayerModel {
     }
 
     func isLookedUp(_ forms: Set<String>) -> Bool { lookedUp.contains { forms.contains($0.word) } }
+}
+
+/// Appends a line to ~/Library/Application Support/DualSubPlayer/diagnostics.log (errors worth investigating).
+enum Diagnostics {
+    static func note(_ s: String) {
+        NSLog("DualSub %@", s)
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DualSubPlayer")
+        let url = dir.appendingPathComponent("diagnostics.log")
+        let line = ISO8601DateFormatter().string(from: Date()) + " " + s + "\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+    }
+}
+
+// MARK: - JLPT levels (Resources/jlpt.tsv)
+
+/// JLPT vocabulary levels from Jonathan Waller's lists (CC BY) via Open Anki JLPT (MIT). 5 = N5 … 1 = N1.
+enum JLPT {
+    private static let table: (byWordReading: [String: Int], byWord: [String: Int]) = {
+        var candidates: [URL] = []
+        if let u = Bundle.main.url(forResource: "jlpt", withExtension: "tsv") { candidates.append(u) }
+        var dir = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+        for _ in 0..<5 { candidates.append(dir.appendingPathComponent("Resources/jlpt.tsv")); dir = dir.deletingLastPathComponent() }
+        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return ([:], [:]) }
+        var wr: [String: Int] = [:], w: [String: Int] = [:]
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 3, let n = Int(f[2]) else { continue }
+            wr[f[0] + "|" + f[1]] = max(wr[f[0] + "|" + f[1]] ?? 0, n)
+            w[f[0]] = max(w[f[0]] ?? 0, n)
+        }
+        return (wr, w)
+    }()
+
+    static var isAvailable: Bool { !table.byWord.isEmpty }
+
+    /// Level (5 = N5 … 1 = N1) for a word, or nil if it isn't on the lists.
+    static func level(_ word: String, reading: String?) -> Int? {
+        if let r = reading, let n = table.byWordReading[word + "|" + r] { return n }
+        if let n = table.byWord[word] { return n }
+        // Kana-only spelling: match the kana entry (only when the word is written in kana).
+        if reading == nil || reading == word, let n = table.byWordReading[word + "|" + word] { return n }
+        return nil
+    }
+
+    static func label(_ n: Int?) -> String? { n.map { "N\($0)" } }
+}
+
+extension LearnerLevel {
+    /// Lowest-numbered JLPT level that counts as easy: words at that level or easier (higher number) are hidden.
+    private var easyFrom: Int? {
+        switch self { case .beginner: return nil; case .n5: return 5; case .n4: return 4; case .n3: return 3; case .n2: return 2 }
+    }
+    /// True when a word at JLPT `level` is at or below this learner's level.
+    func isEasy(_ level: Int?) -> Bool {
+        guard let level, let from = easyFrom else { return false }
+        return level >= from
+    }
 }

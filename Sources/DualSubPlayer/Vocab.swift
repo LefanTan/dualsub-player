@@ -86,6 +86,7 @@ enum EpisodeVocab {
         var forms: Set<String>
         var count = 0
         var cues: [Int] = []          // indices into the Japanese cues (unique, in order)
+        var jlpt: Int? { JLPT.level(headword, reading: reading) }
         var score: Double { Double(count) * (common ? 1.0 : 2.2) * (headword.contains(where: isKanji) ? 1.25 : 1.0) }
     }
 
@@ -157,7 +158,9 @@ enum EpisodeVocab {
             .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
     }
 
-    static func candidates(ja: [Cue], known: Set<String>, limit: Int = 90, includeBasic: Bool = LearnerLevel.current == .beginner) -> [Candidate] {
+    static func candidates(ja: [Cue], known: Set<String>, limit: Int = 90, includeBasic: Bool = LearnerLevel.current == .beginner,
+                           hideEasy: Bool = true) -> [Candidate] {
+        let level = LearnerLevel.current
         guard let dict = Optional(JMDict.shared), dict.isAvailable else { return [] }
         var byID: [Int: Candidate] = [:]
         for (ci, cue) in ja.enumerated() {
@@ -182,6 +185,7 @@ enum EpisodeVocab {
                 let forms = Set(e.kanji + e.kana)
                 if !includeBasic, !basic.isDisjoint(with: [head, r.term]) { continue }
                 if !known.isDisjoint(with: forms) { continue }
+                if hideEasy, !includeBasic, level.isEasy(JLPT.level(head, reading: r.reading)) { continue }   // below the learner's level
                 if len == 1 && isKanaOnly(head) { continue }
                 if !includeBasic, e.common && isKanaOnly(head) && head.count <= 3 { continue }   // ほら, よし, だめ…
                 var c = byID[e.id] ?? Candidate(id: e.id, headword: head, reading: r.reading,
@@ -281,22 +285,32 @@ enum EpisodeVocab {
         let title = video.deletingPathExtension().lastPathComponent
         guard !ja.isEmpty else { throw Failure(message: "This episode has no Japanese subtitles.") }
         guard JMDict.shared.isAvailable else { throw Failure(message: "The Japanese dictionary is missing from the app.") }
-        let cands = candidates(ja: ja, known: known, limit: max(90, count * 6))
-        guard cands.count >= 3 else { throw Failure(message: "Couldn't find enough vocabulary in the Japanese subtitles.") }
+        var cands = candidates(ja: ja, known: known, limit: max(90, count * 6))
+        // A small pool is no reason to fail: relax the filters (basic words back in), then use whatever there is.
+        if cands.count < count { cands = candidates(ja: ja, known: known, limit: max(90, count * 6), includeBasic: true) }
+        let lines = ja.filter { clean($0.text).contains(where: isJapanese) }.count
+        if cands.isEmpty {
+            let msg = "Found no dictionary words in \(ja.count) Japanese subtitle lines (\(lines) with Japanese text)."
+            Diagnostics.note("vocab: \(msg) video=\(video.lastPathComponent) known=\(known.count) level=\(LearnerLevel.current.rawValue)")
+            throw Failure(message: msg)
+        }
+        let pick = min(count, cands.count)
         phase("Found \(cands.count) candidate words in \(ja.count) lines · asking Claude (\(model))…")
 
         let script = "Episode: \(title)\nFull Japanese script (cue number, time, text):\n" +
             ja.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
-        let list = cands.enumerated().map { i, c in
-            "C\(i + 1) | \(c.headword)" + (c.reading.map { " (\($0))" } ?? "") + " | ×\(c.count) | \(c.common ? "common" : "less common")" +
-                " | \(c.glosses.joined(separator: "; ")) | cues " + c.cues.prefix(8).map { "#\($0 + 1)" }.joined(separator: " ")
+        let list = cands.enumerated().map { (i: Int, c: Candidate) -> String in
+            let reading: String = c.reading.map { " (\($0))" } ?? ""
+            let level: String = c.jlpt.map { " | JLPT N\($0)" } ?? ""
+            let cues: String = c.cues.prefix(8).map { "#\($0 + 1)" }.joined(separator: " ")
+            return "C\(i + 1) | \(c.headword)\(reading) | ×\(c.count) | \(c.common ? "common" : "less common")\(level) | \(c.glosses.joined(separator: "; ")) | cues \(cues)"
         }.joined(separator: "\n")
         let user = "Candidates (use the C number as `candidate`; `examples` are cue numbers from that candidate's list):\n" + list +
             (known.isEmpty ? "" : "\n\nThe learner already marked these as known; never pick them: " + known.sorted().prefix(300).joined(separator: "、"))
 
         let json: Any, usage: ClaudeClient.Usage
         do {
-            (json, usage) = try await AI.json(instructions: instructions(count: count), context: script, user: user, schema: schema,
+            (json, usage) = try await AI.json(instructions: instructions(count: pick), context: script, user: user, schema: schema,
                                               effort: "low", model: model, timeout: timeout)
         } catch {
             if Date().timeIntervalSince(t0) >= timeout - 2 { throw Failure(message: "Claude took longer than \(Int(timeout)) s. Try again.") }
@@ -322,7 +336,7 @@ enum EpisodeVocab {
             words.append(VocabWord(word: word, reading: reading == word ? "" : reading,
                                    meaning: s("meaning").isEmpty ? c.glosses.first ?? "" : s("meaning"),
                                    level: s("level"), note: s("note"), count: c.count, examples: examples))
-            if words.count == count { break }
+            if words.count == pick { break }
         }
         guard !words.isEmpty else { throw Failure(message: "Claude didn't return usable words. Try again.") }
         return VocabResult(video: video.path, title: title, words: words, created: Date(),
@@ -405,7 +419,7 @@ extension PlayerModel {
             } catch is CancellationError {
             } catch {
                 if Task.isCancelled { return }
-                NSLog("DualSub vocab error: %@", error.localizedDescription)
+                Diagnostics.note("vocab error: \(error.localizedDescription) video=\(url.lastPathComponent)")
                 if vocabState?.video == url { vocabState?.loading = false; vocabState?.error = error.localizedDescription }
             }
         }
@@ -453,7 +467,7 @@ extension PlayerModel {
             } catch is CancellationError {
             } catch {
                 if Task.isCancelled { return }
-                NSLog("DualSub grammar error: %@", error.localizedDescription)
+                Diagnostics.note("grammar error: \(error.localizedDescription) video=\(url.lastPathComponent)")
                 if vocabState?.video == url { vocabState?.grammarLoading = false; vocabState?.grammarError = error.localizedDescription }
             }
         }

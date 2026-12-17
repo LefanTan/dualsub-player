@@ -307,8 +307,11 @@ enum CommandLineTool {
             let pats = EpisodeCoverage.patterns(ja: ja, en: en)
             print(String(format: "%d Japanese lines · %d words (%.2f s) · %d patterns (%.2f s) · level %@", ja.count, words.count,
                          t1.timeIntervalSince(t0), pats.count, Date().timeIntervalSince(t1), LearnerLevel.current.rawValue))
+            let byLevel = Dictionary(grouping: words, by: { $0.jlpt.map { "N\($0)" } ?? "not on JLPT lists" }).mapValues(\.count)
+            print("JLPT: " + byLevel.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") +
+                  " · hidden as easy at this level: \(words.filter { LearnerLevel.current.isEasy($0.jlpt) }.count)")
             for w in words.prefix(Int(args.count > 3 ? args[3] : "25") ?? 25) {
-                print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  ×\(w.count)  \(w.gloss)")
+                print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  \(JLPT.label(w.jlpt) ?? "-")  ×\(w.count)  \(w.gloss)")
             }
             print("patterns:")
             for p in pats { print("  ×\(p.count)  \(p.label)  — \(p.examples.first.map { "\($0.ja) [\($0.hit ?? "")]" } ?? "")") }

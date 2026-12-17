@@ -550,6 +550,11 @@ struct EntryView: View {
                     Text("common").font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Capsule().fill(Color.green.opacity(0.7))).foregroundStyle(.white)
                 }
+                if let lv = JLPT.label(JLPT.level(result.headword, reading: result.reading)) {
+                    Text(lv).font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.7))).foregroundStyle(.white)
+                        .help("JLPT \(lv) vocabulary")
+                }
                 if !result.reasons.isEmpty {
                     Text("« " + result.reasons.joined(separator: " « ")).font(.caption).foregroundStyle(.orange)
                 }
@@ -861,6 +866,10 @@ struct VocabPanel: View {
             Button("Try Again") { model.openVocab(regenerate: true) }.help("Build the vocab list again")
         }
         if let r = st.result {
+            if let n = r.requested, r.words.count < n {
+                Text("Only \(r.words.count) words found (you asked for \(n)). The All tab lists every word in the episode.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in VocabCard(index: i + 1, word: w) }
             Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(r.model)) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
                 .font(.caption2).foregroundStyle(.tertiary)
@@ -1175,13 +1184,16 @@ struct AllWordsView: View {
     var words: [EpisodeWord]?
     @State private var filter = ""
     @State private var hideKnown = false
+    @State private var showEasy = false
 
     var body: some View {
         if let words {
             let known = model.knownWords
+            let level = LearnerLevel.current
+            let easy = words.filter { level.isEasy($0.jlpt) }.count
             let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
             let shown = words.filter { w in
-                (!hideKnown || known.isDisjoint(with: w.forms)) &&
+                (!hideKnown || known.isDisjoint(with: w.forms)) && (showEasy || !level.isEasy(w.jlpt)) &&
                 (q.isEmpty || w.word.contains(q) || (w.reading ?? "").contains(q) || w.gloss.lowercased().contains(q))
             }
             HStack {
@@ -1192,6 +1204,10 @@ struct AllWordsView: View {
             }
             Text("\(words.count) words in this episode, in the order they first appear (no AI). Click a time to jump there.")
                 .font(.caption).foregroundStyle(.secondary)
+            if easy > 0 {
+                Toggle("Show \(easy) easier words (your level: \(level.short))", isOn: $showEasy).toggleStyle(.checkbox)
+                    .font(.caption).help("Words on the JLPT lists at or below My Japanese level (Settings) are hidden; tick to show them")
+            }
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(shown) { w in WordRow(word: w, known: !known.isDisjoint(with: w.forms), lookedUp: model.isLookedUp(w.forms)) }
             }
@@ -1218,6 +1234,11 @@ struct WordRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(word.word).font(.system(size: 16, weight: .semibold))
                     if let r = word.reading { Text(r).font(.caption).foregroundStyle(.secondary) }
+                    if let lv = JLPT.label(word.jlpt) {
+                        Text(lv).font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.25)))
+                            .help("JLPT \(lv) vocabulary")
+                    }
                     if lookedUp {
                         Image(systemName: "magnifyingglass").font(.caption2).foregroundStyle(.orange)
                             .help("You looked this up while watching")

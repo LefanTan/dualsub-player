@@ -19,7 +19,7 @@ A native macOS video player for learning Japanese through immersion.
 - **Episode Prep**: before an episode, the key words (20 by default) and grammar points (10) that matter most for it,
   picked by AI, with real lines from the episode that you can click to jump to. Plus, without AI: *All* lists every
   word in the episode in order, the Grammar tab lists every pattern found, and *Review* collects the words you looked
-  up while watching. Set *My Japanese level* in Settings so easy words are skipped.
+  up while watching. Words carry JLPT levels (N5–N1); set *My Japanese level* in Settings so easier words are skipped.
 - **Pronunciation**: 🔊 buttons everywhere, using a natural Japanese voice (VOICEVOX, optional download) or Apple's voice,
   plus *Play original* to replay the line from the show itself.
 - **Plays MKV files** without extra codecs (repackaged to MP4 on the fly, no re-encoding).
@@ -107,5 +107,8 @@ that grant: they keep their own licenses, listed below.
   ONNX Runtime and the [Open JTalk](https://open-jtalk.sourceforge.net/) dictionary (modified BSD).
   Voices: **VOICEVOX:No.7** (non-commercial use with credit) and **VOICEVOX:玄野武宏** (free with credit). See the
   [voice terms](https://github.com/VOICEVOX/voicevox_vvm).
+- **JLPT levels**: vocabulary lists by [Jonathan Waller](http://www.tanos.co.uk/jlpt/) (CC BY), via
+  [Open Anki JLPT Decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (MIT); converted to `Resources/jlpt.tsv`
+  by `scripts/build-jlpt.py`.
 - AI features use [Claude](https://www.anthropic.com/claude) through Claude Code or the Anthropic API.
 - Screenshots use a demo clip and a dialogue written for this README (no third-party video).

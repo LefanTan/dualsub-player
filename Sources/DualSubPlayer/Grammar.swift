@@ -186,7 +186,7 @@ enum EpisodeGrammar {
             examples.sort { $0.start < $1.start }
             points.append(GrammarPoint(pattern: s("pattern"), meaning: s("meaning"), register: s("register").lowercased(),
                                        formation: s("formation"), count: 0, examples: examples))
-            if points.count == 8 { break }
+            if points.count == count { break }
         }
         guard !points.isEmpty else { throw EpisodeVocab.Failure(message: "Claude didn't return usable grammar points. Try again.") }
         return (points, Date().timeIntervalSince(t0), usage.summary, model, count)

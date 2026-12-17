@@ -46,7 +46,9 @@ Technical notes moved from the README. Everything here describes the current cod
   with a filter box; known words are dimmed. *Review* appears once you look something up: every word you clicked
   or dragged in this episode, with the line it was in (saved in `lookups.json`).
   *My Japanese level* (Settings) goes into the AI prompts so they skip easier items; Beginner also shows basic
-  words in *All*. There is no JLPT word list in the app, so the level doesn't filter the *All* list beyond that.
+  words in *All*. Words get JLPT levels from `Resources/jlpt.tsv` (Jonathan Waller's lists, CC BY): *All* and the
+  lookup card show N5–N1 tags, *All* hides words at or below your level (a checkbox shows them), and Key words skips them
+  unless the episode has too few words left. Words not on the lists (names, rare or specialised words) stay untagged.
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
   translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;

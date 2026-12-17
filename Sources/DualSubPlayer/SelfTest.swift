@@ -207,10 +207,11 @@ enum SelfTest {
             m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count); m.recordLookup()
         }
         m.closeLookup()
-        m.openVocab()
+        m.openVocab(regenerate: ProcessInfo.processInfo.environment["DUALSUB_PREP_REGEN"] == "1")
         func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
         after(4) {
             let st = m.vocabState
+            if let e = st?.error { log("PREP error: \(e)") }
             log("PREP tabs: key words \(st?.result?.words.count ?? -1), grammar \(st?.grammar?.count ?? -1), all words \(st?.allWords?.count ?? -1), patterns \(st?.allPatterns?.count ?? -1), review \(m.lookedUp.count) [\(m.lookedUp.map(\.word).joined(separator: ", "))]")
             m.vocabState?.tab = .all
             after(1) {
@@ -219,7 +220,18 @@ enum SelfTest {
                 after(1) {
                     snapshot(out + ".review.png")
                     m.vocabState?.tab = .grammar
-                    after(1) { snapshot(out + ".grammar.png"); log("done") }
+                    after(1) {
+                        snapshot(out + ".grammar.png")
+                        // Small pool: a 2-line "episode" must still give a list, not an error.
+                        Task {
+                            let ja = [Cue(start: 1, end: 3, text: "京都に行ってみたい"), Cue(start: 4, end: 6, text: "紅葉が見頃らしい")]
+                            do {
+                                let r = try await EpisodeVocab.run(video: URL(fileURLWithPath: "/tmp/tiny.mkv"), ja: ja, en: nil, known: [], count: 20) { _ in }
+                                log(r.words.isEmpty ? "SMALL POOL FAIL: no words" : "SMALL POOL PASS: \(r.words.count) words from 2 lines (\(r.words.map(\.word).joined(separator: ", ")))")
+                            } catch { log("SMALL POOL FAIL: \(error.localizedDescription)") }
+                            log("done")
+                        }
+                    }
                 }
             }
         }

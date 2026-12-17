@@ -76,7 +76,7 @@ final class PlayerModel: ObservableObject {
     @Published var isAligning = false
     @AppStorage("autoAlign") var autoAlign = true { willSet { objectWillChange.send() } }
     @AppStorage("jaFontSize") var jaFontSize = 30.0 { willSet { objectWillChange.send() } }
-    @AppStorage("enFontSize") var enFontSize = 20.0 { willSet { objectWillChange.send() } }
+    @AppStorage("enFontSize") var enFontSize = 17.0 { willSet { objectWillChange.send() } }
     @AppStorage("pauseOnHover") var pauseOnHover = true { willSet { objectWillChange.send() } }
     @AppStorage("lookupOnHover") var lookupOnHover = false { willSet { objectWillChange.send() } }
     @AppStorage("autoplayNext") var autoplayNext = true { willSet { objectWillChange.send() } }

@@ -215,8 +215,8 @@ struct SubtitleOverlay: View {
                 }
                 if model.showEN, let en = model.enLine {
                     Text(en)
-                        .font(.system(size: scaled(model.enFontSize, geo.size), weight: .medium))
-                        .foregroundStyle(Color(white: 0.92))
+                        .font(.system(size: scaled(model.enFontSize, geo.size), weight: .regular))
+                        .foregroundStyle(Color(white: 0.8))
                         .multilineTextAlignment(.center)
                         .shadow(color: .black, radius: 2)
                         .padding(.horizontal, 10).padding(.vertical, 4)

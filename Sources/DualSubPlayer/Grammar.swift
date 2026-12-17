@@ -19,65 +19,8 @@ struct GrammarPoint: Codable, Equatable, Identifiable {
 enum EpisodeGrammar {
     static var model: String { AI.prepModel }
 
-    /// (label, regex) hints for the pre-scan; counts only guide Claude, which reads the whole script.
-    static let patterns: [(String, String)] = [
-        ("〜てる / 〜てた (casual 〜ている / 〜ていた)", "[てで](る|た|ます|ない|ん)"),
-        ("〜ちゃう / 〜じゃう (〜てしまう)", "[ちじ]ゃ[うえっわお]"),
-        ("〜てしまう", "[てで]しま[うっいわえ]"),
-        ("〜なきゃ / 〜なくちゃ / 〜ねば (must)", "なきゃ|なくちゃ|なければ|なくては|ねば"),
-        ("〜なさい", "なさい"),
-        ("〜ておく / 〜とく", "[てで]お[くきかけい]|[とど][くきけ](?=[^ぁ-ん]|$)"),
-        ("〜てくる / 〜ていく", "[てで](くる|き[たま]|い[くかっけ])"),
-        ("〜てもいい / 〜てはいけない / 〜ちゃだめ", "[てで]も(いい|良い|構わ)|[てで]は(いけ|だめ|ならな)|[ちじ]ゃ(いけ|だめ|ダメ)"),
-        ("〜ばいい / 〜たらいい", "ば(いい|良い)|たら(いい|良い)"),
-        ("〜たら (if / when)", "[たっだ]ら(?!い)"),
-        ("〜ば (conditional)", "[えけげせてねべめれ]ば(?![かり])"),
-        ("〜なら", "なら(?!ない|ず)"),
-        ("〜ても / 〜でも (even if)", "[てで]も"),
-        ("〜のに", "のに"),
-        ("〜ながら", "ながら"),
-        ("〜ために / 〜ように", "ため(に|の)|ように"),
-        ("volitional 〜よう / 〜ようとする", "[おこそとのもろよ]う(と|か|ぜ|ぞ)|よう(と|か|ぜ|ぞ)"),
-        ("〜そう (looks like / I hear)", "そう(だ|な|に|です|じゃ)"),
-        ("〜らしい / 〜みたい", "らしい|みたい"),
-        ("〜はず / 〜わけ / 〜べき", "はず|わけ|べき"),
-        ("〜んだ / 〜のだ (explaining)", "んだ|んです|のだ|のです"),
-        ("〜だろう / 〜でしょう", "だろ|でしょ"),
-        ("passive / potential 〜られる", "られ|[かさたなまらがばわ]れ(る|た|ない|て)"),
-        ("causative 〜させる", "させ|[かさたなまらがばわ]せ(る|た|ない|て)"),
-        ("negative 〜ず / 〜ずに / 〜ぬ", "ず(に|と|$)|[ぁ-ゖ]ぬ(?![ぁ-ゖ])"),
-        ("rough 〜ねえ (〜ない)", "ねえ|ねぇ|ねー"),
-        ("〜じゃん / 〜じゃないか", "じゃん|じゃねえか|じゃないか"),
-        ("〜って (quoting / topic)", "って"),
-        ("〜しか〜ない", "しか"),
-        ("〜ばかり / 〜ばっか / 〜だけ", "ばかり|ばっか|だけ"),
-        ("〜くせに", "くせに"),
-        ("〜もの / 〜もん (reason, emphasis)", "もん(?!だい)|ものか|もんか"),
-        ("sentence-final ぞ / ぜ", "[ぞぜゾ](?=[！!？?。…―\\s]|$)"),
-        ("sentence-final わ / かしら", "わ(?=[よね！!？?。…―\\s]|$)|かしら"),
-        ("sentence-final よ / ね / な", "[よねな](?=[！!？?。…―\\s]|$)"),
-        ("polite / humble (keigo)", "ございま|いらっしゃ|おっしゃ|申し|参り|致し|いたし|くださ"),
-        ("dialect / character speech (オラ, だべ, やねん…)", "オラ|おら|だべ|べさ|じゃけ|やねん|せや"),
-        ("〜やがる (rough)", "やが[るっれ]"),
-        ("〜てやる / 〜てあげる / 〜てくれる / 〜てもらう", "[てで](や[るっろ]|あげ|くれ|もら)"),
-    ]
-
+    /// A pre-scan hit: a pattern label, how often it occurs and the cues it occurs in.
     struct Candidate { var label: String; var count: Int; var cues: [Int] }
-
-    static func scan(ja: [Cue]) -> [Candidate] {
-        let lines = ja.map { EpisodeVocab.clean($0.text) }
-        var out: [Candidate] = []
-        for (label, re) in patterns {
-            guard let rx = try? NSRegularExpression(pattern: re) else { continue }
-            var c = Candidate(label: label, count: 0, cues: [])
-            for (i, l) in lines.enumerated() {
-                let n = rx.numberOfMatches(in: l, range: NSRange(l.startIndex..., in: l))
-                if n > 0 { c.count += n; c.cues.append(i) }
-            }
-            if c.count > 0 { out.append(c) }
-        }
-        return out.sorted { $0.count > $1.count }
-    }
 
     /// How many grammar points the AI picks (Settings or the panel's menu; 5–20, default 10).
     static var pointCount: Int {
@@ -88,7 +31,7 @@ enum EpisodeGrammar {
 
     static func instructions(count n: Int) -> String {
         instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
-            .replacingOccurrences(of: "{LEVEL}", with: LearnerLevel.current.promptDescription)
+            .replacingOccurrences(of: "{LEVEL}", with: Languages.learnerLevel.promptDescription)
     }
 
     private static let instructionsTemplate = """
@@ -145,14 +88,14 @@ enum EpisodeGrammar {
         "additionalProperties": false,
     ]
 
-    static func knownGrammar() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: "knownGrammar") ?? []) }
-    static func setKnownGrammar(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: "knownGrammar") }
+    static func knownGrammar() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: Languages.key("knownGrammar")) ?? []) }
+    static func setKnownGrammar(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: Languages.key("knownGrammar")) }
 
     static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel, count: Int = EpisodeGrammar.pointCount) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String, requested: Int) {
         let t0 = Date()
         guard !ja.isEmpty else { throw EpisodeVocab.Failure(message: "This episode has no Japanese subtitles.") }
         let title = video.deletingPathExtension().lastPathComponent
-        let cands = scan(ja: ja)
+        let cands = Languages.pack.grammarPreScan(ja)
         let script = "Episode: \(title)\nFull Japanese script (cue number, time, text):\n" +
             ja.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
         var user = "Pre-scan of common patterns (label | matches | cues):\n" +

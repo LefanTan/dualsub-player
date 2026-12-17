@@ -86,14 +86,16 @@ enum EpisodeVocab {
         var forms: Set<String>
         var count = 0
         var cues: [Int] = []          // indices into the Japanese cues (unique, in order)
-        var jlpt: Int? { JLPT.level(headword, reading: reading) }
-        var score: Double { Double(count) * (common ? 1.0 : 2.2) * (headword.contains(where: isKanji) ? 1.25 : 1.0) }
+        var weight = 1.0             // pack-specific boost (Japanese: words written with kanji)
+        /// Level rank on the learning language's scale (higher = easier), nil if not on its lists.
+        var level: Int? { Languages.pack.level(headword, reading: reading) }
+        var score: Double { Double(count) * (common ? 1.0 : 2.2) * weight }
     }
 
     // MARK: Known words (persisted)
 
-    static func knownWords() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: "knownWords") ?? []) }
-    static func setKnownWords(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: "knownWords") }
+    static func knownWords() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: Languages.key("knownWords")) ?? []) }
+    static func setKnownWords(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: Languages.key("knownWords")) }
 
     // MARK: Cache (~/Library/Application Support/DualSubPlayer/vocab/)
 
@@ -128,75 +130,10 @@ enum EpisodeVocab {
 
     // MARK: Step 1 — local candidates
 
-    static func isKanji(_ c: Character) -> Bool {
-        c.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) || $0.value == 0x3005 }
-    }
-    static func isJapanese(_ c: Character) -> Bool {
-        isKanji(c) || c.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
-    }
-    static func isKanaOnly(_ s: String) -> Bool { !s.contains(where: isKanji) }
-
-    /// Parts of speech that are grammar, not vocabulary.
-    static let functionPOS: Set<String> = ["prt", "aux", "aux-v", "aux-adj", "conj", "int", "cop", "cop-da", "pn",
-                                          "suf", "pref", "ctr", "num", "n-pr", "unc"]
-
-    /// Very basic words a learner already knows (N5-level, pronouns, family terms, the commonest verbs).
-    static let basic: Set<String> = Set("""
-    する いる ある なる ない 言う 思う 行く 来る 見る 分かる 分る 知る 出る 入る やる 出来る できる くれる もらう 貰う あげる 上げる
-    いい 良い よい 好い 無い 為る 居る 有る 在る 成る 云う 見せる 聞く 待つ 帰る 食べる 飲む 会う 持つ 話す 書く 読む 使う 作る 置く
-    事 こと 物 もの 人 今 何 なに なん 私 俺 僕 君 お前 俺たち 私たち 僕たち 俺達 私達 僕達 皆さん 人たち あなた 貴方 彼 彼女 自分 時 とき 所 ところ 方 中 前 後 上 下 外 日 今日 明日
-    昨日 毎日 本当 ほんと 大丈夫 ちょっと 一寸 もう まだ また そう こう どう ここ そこ あそこ これ それ あれ この その あの どこ 誰
-    何故 なぜ 一 二 三 一つ 二つ 早く 早い 速い 大きい 小さい 多い 少ない 少し 全部 皆 みんな 母 父 お母さん 母さん お父さん 父さん
-    ママ パパ 兄 姉 弟 妹 子 子供 家 うち 様 さん ちゃん 君 くん 奴 やつ 先 次 今度 皆さん 一緒 一番 本 気 手 目 顔 声 名前 話
-    大好き 好き 嫌い 欲しい 怖い 悪い 楽しい 面白い 新しい 古い 高い 安い 長い 短い 強い 弱い 凄い すごい 駄目 だめ 違う 終わる
-    始める 始まる 分ける 開ける 閉める 止める 止まる 走る 歩く 呼ぶ 見える 聞こえる 生きる 死ぬ 寝る 起きる 着る 出す 入れる 取る
-    """.split(whereSeparator: \.isWhitespace).map(String.init))
-
     /// Subtitle text without speaker labels like （兵士２） or (男性) and line breaks.
     static func clean(_ text: String) -> String {
         text.replacingOccurrences(of: "[（(][^）)]{1,12}[）)]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-    }
-
-    static func candidates(ja: [Cue], known: Set<String>, limit: Int = 90, includeBasic: Bool = LearnerLevel.current == .beginner,
-                           hideEasy: Bool = true) -> [Candidate] {
-        let level = LearnerLevel.current
-        guard let dict = Optional(JMDict.shared), dict.isAvailable else { return [] }
-        var byID: [Int: Candidate] = [:]
-        for (ci, cue) in ja.enumerated() {
-            let line = clean(cue.text)
-            let chars = Array(line)
-            var covered = 0
-            for tok in JMDict.tokenize(line) where tok.isWord {
-                guard tok.offset >= covered, tok.text.contains(where: isJapanese) else { continue }
-                let (len, results) = dict.scan(String(chars[tok.offset...]), includeShorter: false)
-                guard len > 0, let r = results.first else { continue }
-                covered = tok.offset + len
-                let e = r.entry
-                var head = r.headword
-                if e.pos.allSatisfy({ functionPOS.contains($0) }) { continue }
-                // Kana text read as a rare kanji word (える→得る, かめ→甕) is almost always a mis-split.
-                let surface = r.matched, usuallyKana = e.senses.first?.m?.contains("uk") == true
-                if !surface.contains(where: isKanji), !e.kanji.isEmpty, !usuallyKana { continue }
-                // Set phrases built on basic words (何を…, 此処に, もう少しで) are grammar, not vocab.
-                if e.pos.allSatisfy({ $0 == "exp" || functionPOS.contains($0) }), head.filter(isKanji).count <= 1 { continue }
-                // Show kana-written words in kana (うさぎ, not 兎).
-                if !surface.contains(where: isKanji), usuallyKana { head = r.term }
-                let forms = Set(e.kanji + e.kana)
-                if !includeBasic, !basic.isDisjoint(with: [head, r.term]) { continue }
-                if !known.isDisjoint(with: forms) { continue }
-                if hideEasy, !includeBasic, level.isEasy(JLPT.level(head, reading: r.reading)) { continue }   // below the learner's level
-                if len == 1 && isKanaOnly(head) { continue }
-                if !includeBasic, e.common && isKanaOnly(head) && head.count <= 3 { continue }   // ほら, よし, だめ…
-                var c = byID[e.id] ?? Candidate(id: e.id, headword: head, reading: r.reading,
-                                                glosses: Array((e.senses.first?.g ?? []).prefix(3)) + (e.senses.dropFirst().first?.g.prefix(1) ?? []),
-                                                pos: e.pos, common: e.common, forms: forms)
-                c.count += 1
-                if c.cues.last != ci { c.cues.append(ci) }
-                byID[e.id] = c
-            }
-        }
-        return byID.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.id < $1.id }.prefix(limit).map { $0 }
     }
 
     // MARK: Step 2 — Claude picks the top N
@@ -210,7 +147,7 @@ enum EpisodeVocab {
 
     static func instructions(count n: Int) -> String {
         instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
-            .replacingOccurrences(of: "{LEVEL}", with: LearnerLevel.current.promptDescription)
+            .replacingOccurrences(of: "{LEVEL}", with: Languages.learnerLevel.promptDescription)
     }
 
     private static let instructionsTemplate = """
@@ -284,14 +221,13 @@ enum EpisodeVocab {
         let t0 = Date()
         let title = video.deletingPathExtension().lastPathComponent
         guard !ja.isEmpty else { throw Failure(message: "This episode has no Japanese subtitles.") }
-        guard JMDict.shared.isAvailable else { throw Failure(message: "The Japanese dictionary is missing from the app.") }
-        var cands = candidates(ja: ja, known: known, limit: max(90, count * 6))
+        var cands = Languages.pack.vocabCandidates(ja, known: known, limit: max(90, count * 6), includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true)
         // A small pool is no reason to fail: relax the filters (basic words back in), then use whatever there is.
-        if cands.count < count { cands = candidates(ja: ja, known: known, limit: max(90, count * 6), includeBasic: true) }
-        let lines = ja.filter { clean($0.text).contains(where: isJapanese) }.count
+        if cands.count < count { cands = Languages.pack.vocabCandidates(ja, known: known, limit: max(90, count * 6), includeBasic: true, hideEasy: true) }
+        let lines = ja.filter { Languages.pack.hasText(clean($0.text)) }.count
         if cands.isEmpty {
             let msg = "Found no dictionary words in \(ja.count) Japanese subtitle lines (\(lines) with Japanese text)."
-            Diagnostics.note("vocab: \(msg) video=\(video.lastPathComponent) known=\(known.count) level=\(LearnerLevel.current.rawValue)")
+            Diagnostics.note("vocab: \(msg) video=\(video.lastPathComponent) known=\(known.count) level=\(Languages.learnerLevel.id)")
             throw Failure(message: msg)
         }
         let pick = min(count, cands.count)
@@ -301,7 +237,7 @@ enum EpisodeVocab {
             ja.enumerated().map { EpisodeTranslation.cueLine($0.offset + 1, $0.element) }.joined(separator: "\n")
         let list = cands.enumerated().map { (i: Int, c: Candidate) -> String in
             let reading: String = c.reading.map { " (\($0))" } ?? ""
-            let level: String = c.jlpt.map { " | JLPT N\($0)" } ?? ""
+            let level: String = c.level.map { " | \(Languages.pack.levelScaleName ?? "level") \(Languages.pack.levelLabel($0))" } ?? ""
             let cues: String = c.cues.prefix(8).map { "#\($0 + 1)" }.joined(separator: " ")
             return "C\(i + 1) | \(c.headword)\(reading) | ×\(c.count) | \(c.common ? "common" : "less common")\(level) | \(c.glosses.joined(separator: "; ")) | cues \(cues)"
         }.joined(separator: "\n")
@@ -431,7 +367,7 @@ extension PlayerModel {
     private func startCoverage(url: URL, ja: [Cue], en: [Cue]?) {
         Task {
             let (w, p) = await Task.detached(priority: .userInitiated) {
-                (EpisodeCoverage.words(ja: ja, en: en), EpisodeCoverage.patterns(ja: ja, en: en))
+                (EpisodeCoverage.words(ja: ja, en: en), Languages.pack.grammarPatterns(ja, support: en))
             }.value
             guard vocabState?.video == url else { return }
             vocabState?.allWords = w

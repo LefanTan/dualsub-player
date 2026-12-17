@@ -4,8 +4,6 @@ enum SubLang: String, CaseIterable, Identifiable {
     case ja, en
     var id: String { rawValue }
     var label: String { self == .ja ? "Japanese" : "English" }
-    static let jaCodes: Set<String> = ["ja", "jp", "jpn", "japanese", "jap"]
-    static let enCodes: Set<String> = ["en", "eng", "english"]
 }
 
 struct Cue: Equatable {
@@ -86,12 +84,7 @@ enum SubtitleParser {
             }
             t = r.precomposedStringWithCanonicalMapping
         }
-        if lang != .en {
-            // Netflix-style inline readings, e.g. 奴(やつ)ら → 奴ら (the app shows its own furigana).
-            t = t.replacingOccurrences(of: "(?<=[\\p{Han}々〆ヶ])[(（][\\p{Hiragana}ー]+[)）]", with: "", options: .regularExpression)
-            // Halfwidth arrows/brackets used by some TV subs.
-            t = t.replacingOccurrences(of: "➡", with: "")
-        }
+        if lang != .en { t = Languages.pack.cleanSubtitle(t) }   // the learning language's own clean-up
         let lines = t.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -183,15 +176,18 @@ enum SubtitleParser {
         return cues
     }
 
-    /// Japanese if the text has a meaningful share of kana/kanji.
+    /// The learning-language role if the text looks like the learning language, else support.
     static func guessLanguage(_ track: SubtitleTrack) -> SubLang {
         let sample = track.cues.prefix(200).map(\.text).joined()
-        var cjk = 0, latin = 0
-        for u in sample.unicodeScalars {
-            if (0x3040...0x30FF).contains(u.value) || (0x4E00...0x9FFF).contains(u.value) { cjk += 1 }
-            else if u.properties.isAlphabetic { latin += 1 }
-        }
-        return cjk * 3 > latin ? .ja : .en
+        return Languages.pack.looksLike(sample) ? .ja : .en
+    }
+
+    /// Role for a language code: learning, support, or nil for any other language.
+    static func role(forCode code: String?) -> SubLang? {
+        guard let code else { return nil }
+        if code == Languages.learning { return .ja }
+        if code == Languages.support { return .en }
+        return nil
     }
 
     // MARK: - Sidecar detection
@@ -210,8 +206,10 @@ enum SubtitleParser {
             }
             guard name.hasPrefix(base + ".") else { continue }
             let tags = name.dropFirst(base.count + 1).lowercased().split(whereSeparator: { ".-_ ".contains($0) }).map(String.init)
-            if tags.contains(where: SubLang.jaCodes.contains) { out.append(Sidecar(url: url, lang: .ja)) }
-            else if tags.contains(where: SubLang.enCodes.contains) { out.append(Sidecar(url: url, lang: .en)) }
+            let codes = tags.compactMap(Languages.code(forExactTag:))
+            if codes.contains(Languages.learning) { out.append(Sidecar(url: url, lang: .ja)) }
+            else if codes.contains(Languages.support) { out.append(Sidecar(url: url, lang: .en)) }
+            else if !codes.isEmpty { continue }   // a subtitle in some other language
             else if let track = try? load(url: url, lang: nil) { out.append(Sidecar(url: url, lang: guessLanguage(track))) }
         }
         // Prefer ASS over SRT over VTT for the same language? Keep: srt, ass, vtt by name order
@@ -227,10 +225,7 @@ struct EmbeddedSubtitle: Identifiable, Hashable {
     var name: String
     var codec: String
     var lang: SubLang? {
-        let l = language.lowercased()
-        if SubLang.jaCodes.contains(l) || l.hasPrefix("ja") { return .ja }
-        if SubLang.enCodes.contains(l) || l.hasPrefix("en") { return .en }
-        return nil
+        SubtitleParser.role(forCode: Languages.code(forTag: language))
     }
     var label: String { "Embedded #\(trackNumber) \(language)\(name.isEmpty ? "" : " – \(name)")" }
 

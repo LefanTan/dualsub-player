@@ -7,6 +7,7 @@ struct DualSubPlayerApp: App {
     @StateObject private var model = PlayerModel.shared
 
     init() {
+        Languages.migrate()
         if CommandLineTool.runIfRequested() { exit(0) }
     }
 
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.global(qos: .utility).async { ClaudeCodeCLI.shared.warmUp() }
-        MainActor.assumeIsolated { if Voicevox.shared.usable { Voicevox.shared.prepare() } }
+        MainActor.assumeIsolated { if Speech.naturalVoice { Voicevox.shared.prepare() } }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated { KeyHandler.handle(event) }
             return handled ? nil : event
@@ -214,7 +215,7 @@ enum CommandLineTool {
             return true
         case "--lookup":
             for word in args.dropFirst(2) {
-                let (len, res) = JMDict.shared.scan(word)
+                let (len, res) = Languages.pack.dictionary?.scan(word) ?? (0, [])
                 print("\(word): matched \(len) chars")
                 for r in res.prefix(4) {
                     print("  \(r.headword) [\(r.reading ?? "")] \(r.reasons) — \(r.entry.senses.first?.g.prefix(3).joined(separator: "; ") ?? "")")
@@ -222,7 +223,7 @@ enum CommandLineTool {
             }
             return true
         case "--tokens":
-            for line in args.dropFirst(2) { print(JMDict.tokenize(line).map(\.text).joined(separator: " | ")) }
+            for line in args.dropFirst(2) { print(Languages.pack.tokenize(line).map(\.text).joined(separator: " | ")) }
             return true
         case "--subs":
             let url = URL(fileURLWithPath: args[2])
@@ -304,14 +305,14 @@ enum CommandLineTool {
             let t0 = Date()
             let words = EpisodeCoverage.words(ja: ja, en: en)
             let t1 = Date()
-            let pats = EpisodeCoverage.patterns(ja: ja, en: en)
+            let pats = Languages.pack.grammarPatterns(ja, support: en)
             print(String(format: "%d Japanese lines · %d words (%.2f s) · %d patterns (%.2f s) · level %@", ja.count, words.count,
-                         t1.timeIntervalSince(t0), pats.count, Date().timeIntervalSince(t1), LearnerLevel.current.rawValue))
-            let byLevel = Dictionary(grouping: words, by: { $0.jlpt.map { "N\($0)" } ?? "not on JLPT lists" }).mapValues(\.count)
-            print("JLPT: " + byLevel.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") +
-                  " · hidden as easy at this level: \(words.filter { LearnerLevel.current.isEasy($0.jlpt) }.count)")
+                         t1.timeIntervalSince(t0), pats.count, Date().timeIntervalSince(t1), Languages.learnerLevel.id))
+            let byLevel = Dictionary(grouping: words, by: { Languages.pack.levelLabel($0.level) ?? "not on level lists" }).mapValues(\.count)
+            print("Levels: " + byLevel.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") +
+                  " · hidden as easy at this level: \(words.filter { Languages.learnerLevel.isEasy($0.level) }.count)")
             for w in words.prefix(Int(args.count > 3 ? args[3] : "25") ?? 25) {
-                print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  \(JLPT.label(w.jlpt) ?? "-")  ×\(w.count)  \(w.gloss)")
+                print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  \(Languages.pack.levelLabel(w.level) ?? "-")  ×\(w.count)  \(w.gloss)")
             }
             print("patterns:")
             for p in pats { print("  ×\(p.count)  \(p.label)  — \(p.examples.first.map { "\($0.ja) [\($0.hit ?? "")]" } ?? "")") }
@@ -325,7 +326,7 @@ enum CommandLineTool {
                 var cached = args.contains("--fresh") ? nil : EpisodeVocab.cached(url)
                 if let c = cached, c.grammar != nil { print("(saved)\n" + EpisodeVocab.markdown(c)); sem.signal(); return }
                 print("subtitles: \(ja.count) Japanese, \(en?.count ?? 0) English cues")
-                print("grammar pre-scan: " + EpisodeGrammar.scan(ja: ja).prefix(15).map { "\($0.label.components(separatedBy: " ").first!)×\($0.count)" }.joined(separator: " "))
+                print("grammar pre-scan: " + Languages.pack.grammarPreScan(ja).prefix(15).map { "\($0.label.components(separatedBy: " ").first!)×\($0.count)" }.joined(separator: " "))
                 do {
                     let t0 = Date()
                     async let g = EpisodeGrammar.run(video: url, ja: ja, en: en, known: EpisodeGrammar.knownGrammar())
@@ -351,20 +352,20 @@ enum CommandLineTool {
             for c in (en ?? []).prefix(400) { print("S \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
             for c in ja.prefix(120) {
                 let line = EpisodeVocab.clean(c.text)
-                let toks = JMDict.tokenize(line)
+                let toks = Languages.pack.tokenize(line)
                 print("T " + toks.map { $0.text + ($0.isWord ? "" : "~") }.joined(separator: "|"))
                 if let t = toks.first(where: \.isWord) {
                     let chars = Array(line)
-                    let (len, res) = JMDict.shared.scan(String(chars[t.offset...]))
-                    print("K \(len) " + res.prefix(3).map { "\($0.headword)[\($0.reading ?? "")]\($0.reasons)\(JLPT.level($0.headword, reading: $0.reading) ?? 0)" }.joined(separator: " "))
+                    let (len, res) = Languages.pack.dictionary?.scan(String(chars[t.offset...])) ?? (0, [])
+                    print("K \(len) " + res.prefix(3).map { "\($0.headword)[\($0.reading ?? "")]\($0.reasons)\(Languages.pack.level($0.headword, reading: $0.reading) ?? 0)" }.joined(separator: " "))
                 }
-                print("R \(JMDict.reading(of: line) ?? "-")")
+                print("R \(Languages.pack.reading(of: line) ?? "-")")
             }
-            for w in EpisodeCoverage.words(ja: ja, en: en) { print("W \(w.word) \(w.reading ?? "") \(w.jlpt ?? 0) \(w.count) \(w.gloss)") }
-            for p in EpisodeCoverage.patterns(ja: ja, en: en) { print("P \(p.label) \(p.count) \(p.examples.map { $0.hit ?? "" })") }
-            for c in EpisodeVocab.candidates(ja: ja, known: EpisodeVocab.knownWords(), limit: 150) { print("C \(c.headword) \(c.count) \(c.jlpt ?? 0) \(c.cues.prefix(5))") }
-            for c in EpisodeVocab.candidates(ja: ja, known: [], limit: 150, includeBasic: true) { print("B \(c.headword) \(c.count)") }
-            for g in EpisodeGrammar.scan(ja: ja) { print("G \(g.label) \(g.count)") }
+            for w in EpisodeCoverage.words(ja: ja, en: en) { print("W \(w.word) \(w.reading ?? "") \(w.level ?? 0) \(w.count) \(w.gloss)") }
+            for p in Languages.pack.grammarPatterns(ja, support: en) { print("P \(p.label) \(p.count) \(p.examples.map { $0.hit ?? "" })") }
+            for c in Languages.pack.vocabCandidates(ja, known: EpisodeVocab.knownWords(), limit: 150, includeBasic: Languages.learnerLevel.includesBasics, hideEasy: true) { print("C \(c.headword) \(c.count) \(c.level ?? 0) \(c.cues.prefix(5))") }
+            for c in Languages.pack.vocabCandidates(ja, known: [], limit: 150, includeBasic: true, hideEasy: true) { print("B \(c.headword) \(c.count)") }
+            for g in Languages.pack.grammarPreScan(ja) { print("G \(g.label) \(g.count)") }
             exit(0)
         case "--embedded":
             let url = URL(fileURLWithPath: args[2])

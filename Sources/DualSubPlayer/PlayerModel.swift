@@ -505,7 +505,7 @@ final class PlayerModel: ObservableObject {
         let chars = Array(line)
         let rowEnd = chars[start...].firstIndex(of: "\n") ?? chars.count
         let rest = String(chars[start..<rowEnd])
-        let (len, res) = JMDict.shared.scan(rest)
+        let (len, res) = Languages.pack.dictionary?.scan(rest) ?? (0, [])
         if len > 0 { sel.length = len }
         selection = sel
         lookupQuery = String(chars[start..<min(chars.count, start + sel.length)])
@@ -522,9 +522,10 @@ final class PlayerModel: ObservableObject {
     func lookup(phrase: String) {
         let phrase = phrase.components(separatedBy: .whitespacesAndNewlines).joined()
         lookupQuery = phrase
-        let exact = JMDict.shared.lookupExact(phrase)
+        guard let dict = Languages.pack.dictionary else { results = []; return }
+        let exact = dict.lookupExact(phrase)
         if !exact.isEmpty { results = exact; return }
-        results = JMDict.shared.scan(phrase).1
+        results = dict.scan(phrase).1
     }
 
     var lookupOpen: Bool { selection != nil || !results.isEmpty || !lookupQuery.isEmpty }

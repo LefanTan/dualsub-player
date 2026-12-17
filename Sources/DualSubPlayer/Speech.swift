@@ -21,22 +21,31 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
         synth.delegate = self
     }
 
-    /// The best installed Japanese voice: premium, then enhanced, then the default (Kyoko first among equals).
+    /// Whether the learning language's own natural voice engine (VOICEVOX for Japanese) is ready to use.
+    static var naturalVoice: Bool { Languages.pack.hasNaturalVoice && Voicevox.shared.usable }
+
+    /// The best installed system voice for the learning language: premium, then enhanced, then the default
+    /// (the pack's preferred voices first among equals).
     static func bestVoice() -> AVSpeechSynthesisVoice? {
-        let ja = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "ja-JP" }
-        return ja.max { a, b in
+        let locale = Languages.learningInfo.voiceLocale, code = Languages.learning
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        let exact = all.filter { $0.language == locale }
+        let voices = exact.isEmpty ? all.filter { $0.language.hasPrefix(code + "-") } : exact
+        return voices.max { a, b in
             if a.quality != b.quality { return a.quality.rawValue < b.quality.rawValue }
             return rank(a) < rank(b)
-        } ?? AVSpeechSynthesisVoice(language: "ja-JP")
+        } ?? AVSpeechSynthesisVoice(language: locale)
     }
 
     private static func rank(_ v: AVSpeechSynthesisVoice) -> Int {
-        (v.name.hasPrefix("Kyoko") ? 2 : 0) + (v.name.hasPrefix("Otoya") ? 1 : 0) + (v.identifier.contains("siri") ? 0 : 1)
+        let p = Languages.pack.preferredVoices
+        let score = p.enumerated().reduce(0) { acc, e in acc + (v.name.hasPrefix(e.element) ? (p.count - e.offset) : 0) }
+        return score + (v.identifier.contains("siri") ? 0 : 1)
     }
 
     static var voiceDescription: String {
-        if Voicevox.shared.usable { return "VOICEVOX · \(Voicevox.shared.voice.name)" }
-        guard let v = bestVoice() else { return "No Japanese voice installed" }
+        if naturalVoice { return "VOICEVOX · \(Voicevox.shared.voice.name)" }
+        guard let v = bestVoice() else { return "No \(Languages.learningInfo.name) voice installed" }
         let q = v.quality == .premium ? "Premium" : v.quality == .enhanced ? "Enhanced" : "Default (basic quality)"
         return "\(v.name) · \(q)"
     }
@@ -57,7 +66,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
         let isSlow = slow ?? Self.slow
         offerNaturalVoiceOnce()
         let vv = Voicevox.shared
-        if vv.usable {
+        if Self.naturalVoice {
             speaking = text
             let t0 = Date()
             vv.synthesize(say, slow: isSlow) { [weak self] r in
@@ -65,7 +74,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
                 switch r {
                 case .success(let wav):
                     self.lastLatency = Date().timeIntervalSince(t0)
-                    self.last = (say, "voicevox:\(vv.voiceStyle)", "ja-JP", isSlow ? 0.75 : 1)
+                    self.last = (say, "voicevox:\(vv.voiceStyle)", Languages.learningInfo.voiceLocale, isSlow ? 0.75 : 1)
                     self.player = try? AVAudioPlayer(data: wav)
                     self.player?.delegate = self
                     if self.player?.play() != true { self.speakWithSystem(say, text: text, slow: isSlow) }
@@ -92,7 +101,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVA
 
     /// The first time a speaker is used with only Apple's basic voice, offer the natural VOICEVOX voice.
     private func offerNaturalVoiceOnce() {
-        guard !Voicevox.isInstalled, !Voicevox.declined, !Self.hasGoodVoice,
+        guard Languages.pack.hasNaturalVoice, !Voicevox.isInstalled, !Voicevox.declined, !Self.hasGoodVoice,
               ProcessInfo.processInfo.environment["DUALSUB_SELFTEST"] == nil else { return }
         if case .downloading = Voicevox.shared.state { return }
         let a = NSAlert()

@@ -119,7 +119,7 @@ enum SelfTest {
                 log("t=\(m.time) playing=\(m.isPlaying) ja=\(m.jaLine ?? "nil") | en=\(m.enLine ?? "nil")")
                 if let ja = m.jaLine {
                     let row = ja.components(separatedBy: "\n").last!
-                    let toks = JMDict.tokenize(row)
+                    let toks = Languages.pack.tokenize(row)
                     log("tokens: \(toks.map(\.text))")
                     let idx = Int(ProcessInfo.processInfo.environment["DUALSUB_TOKEN"] ?? "0") ?? 0
                     if let tok = toks.filter(\.isWord).dropFirst(idx).first {
@@ -257,7 +257,7 @@ enum SelfTest {
     static func prepTabs(_ out: String) {
         let m = PlayerModel.shared
         m.closeLookup(); m.player.pause()
-        if let ja = m.jaLine, let tok = JMDict.tokenize(ja).first(where: \.isWord) {
+        if let ja = m.jaLine, let tok = Languages.pack.tokenize(ja).first(where: \.isWord) {
             m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count); m.recordLookup()
         }
         m.closeLookup()
@@ -328,11 +328,11 @@ enum SelfTest {
         _ = KeyHandler.handle(key("p", 35))
         Speech.shared.stop()
         if Speech.shared.lastRequest != "たべる" { fails.append("P on lookup spoke \(Speech.shared.lastRequest ?? "nothing") (want たべる)") }
-        if !Voicevox.shared.usable, Speech.shared.last?.language != "ja-JP" { fails.append("voice language \(Speech.shared.last?.language ?? "-")") }
+        if !Voicevox.shared.usable, Speech.shared.last?.language != Languages.learningInfo.voiceLocale { fails.append("voice language \(Speech.shared.last?.language ?? "-")") }
         m.closeLookup()
         if let ja = m.jaLine {
             Speech.shared.speak(ja); Speech.shared.stop()
-            if Speech.shared.lastRequest?.contains(where: EpisodeVocab.isJapanese) != true { fails.append("line speech text not Japanese") }
+            if Speech.shared.lastRequest?.contains(where: Languages.pack.isLearningChar) != true { fails.append("line speech text not Japanese") }
         }
         let head = MarkdownExplanation.japaneseHead("**ひき肉** (ひきにく) — ground meat")
         if head?.0 != "ひき肉" || head?.1 != "ひきにく" { fails.append("japaneseHead parse \(String(describing: head))") }
@@ -399,7 +399,7 @@ enum SelfTest {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated {
             if NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) }) != wasFS { _ = KeyHandler.handle(key("f", 3)) }
             m.player.pause()
-            if let ja = m.jaLine, let tok = JMDict.tokenize(ja).first(where: \.isWord) { m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count) }
+            if let ja = m.jaLine, let tok = Languages.pack.tokenize(ja).first(where: \.isWord) { m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count) }
             m.showShortcuts = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { MainActor.assumeIsolated {
                 // Toolbar buttons: the tooltip lives on the NSToolbarItem. (SwiftUI's .help elsewhere isn't visible

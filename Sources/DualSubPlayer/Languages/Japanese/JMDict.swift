@@ -40,7 +40,7 @@ struct LookupResult: Identifiable, Hashable {
     }
 }
 
-final class JMDict {
+final class JMDict: LanguageDictionary {
     static let shared = JMDict()
     private var db: OpaquePointer?
     private var stmt: OpaquePointer?
@@ -173,36 +173,9 @@ final class JMDict {
 
     // MARK: - Tokenizing and readings
 
-    struct Token: Hashable, Identifiable {
-        var id: Int { offset }
-        var text: String
-        var offset: Int       // character offset in the line
-        var isWord: Bool
-    }
+    typealias Token = WordToken
 
-    static func tokenize(_ line: String) -> [Token] {
-        let tok = NLTokenizer(unit: .word)
-        tok.setLanguage(.japanese)
-        tok.string = line
-        var tokens: [Token] = []
-        var cursor = line.startIndex
-        func add(_ s: Substring, isWord: Bool) {
-            guard !s.isEmpty else { return }
-            let offset = line.distance(from: line.startIndex, to: s.startIndex)
-            tokens.append(Token(text: String(s), offset: offset, isWord: isWord))
-        }
-        tok.enumerateTokens(in: line.startIndex..<line.endIndex) { range, _ in
-            if cursor < range.lowerBound {
-                // punctuation / spaces between words: one token per character
-                for i in line[cursor..<range.lowerBound].indices { add(line[i...i], isWord: false) }
-            }
-            add(line[range], isWord: true)
-            cursor = range.upperBound
-            return true
-        }
-        if cursor < line.endIndex { for i in line[cursor...].indices { add(line[i...i], isWord: false) } }
-        return tokens
-    }
+    static func tokenize(_ line: String) -> [Token] { Tokenizer.words(line, language: .japanese) }
 
     /// Hiragana reading of a short phrase (used for furigana on the whole line).
     static func reading(of text: String) -> String? {

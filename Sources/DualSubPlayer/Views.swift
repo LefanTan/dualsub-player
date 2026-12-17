@@ -303,7 +303,7 @@ struct JapaneseLine: View {
         VStack(spacing: 2) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(spacing: 0) {
-                    if model.showFurigana, let r = JMDict.reading(of: row.text), r != row.text {
+                    if model.showFurigana, let r = Languages.pack.reading(of: row.text), r != row.text {
                         Text(r).font(.system(size: fontSize * 0.45)).foregroundStyle(.white.opacity(0.75))
                     }
                     rowView(row.text, base: row.base)
@@ -370,7 +370,7 @@ struct JapaneseLine: View {
     func token(at i: Int) -> (start: Int, length: Int)? {
         for row in rows where i >= row.base && i < row.base + row.text.count {
             let local = i - row.base
-            if let t = JMDict.tokenize(row.text).first(where: { local >= $0.offset && local < $0.offset + $0.text.count }) {
+            if let t = Languages.pack.tokenize(row.text).first(where: { local >= $0.offset && local < $0.offset + $0.text.count }) {
                 return (row.base + t.offset, t.text.count)
             }
             return (i, 1)
@@ -402,7 +402,7 @@ struct JapaneseLine: View {
 
     func rowView(_ row: String, base: Int) -> some View {
         let chars = Array(row)
-        let tokens = JMDict.tokenize(row)
+        let tokens = Languages.pack.tokenize(row)
         var tokenAt = [Int](repeating: 0, count: chars.count)
         for (ti, t) in tokens.enumerated() { for k in t.offset ..< min(chars.count, t.offset + t.text.count) { tokenAt[k] = ti } }
         return FlowLayout(spacing: 0) {
@@ -416,7 +416,7 @@ struct JapaneseLine: View {
     }
 
     @ViewBuilder
-    func charView(_ ch: Character, gi: Int, token tok: JMDict.Token?, base: Int) -> some View {
+    func charView(_ ch: Character, gi: Int, token tok: WordToken?, base: Int) -> some View {
         let sel = model.selection.flatMap { $0.line == text ? $0 : nil }
         let isSelected = sel.map { gi >= $0.start && gi < $0.start + $0.length } ?? false
         let isFirstSelected = sel?.start == gi
@@ -507,7 +507,7 @@ struct LookupCard: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
             }
             if model.results.isEmpty {
-                Text(JMDict.shared.isAvailable ? "No dictionary entry for “\(query)”." : "Dictionary not found in app bundle.")
+                Text(Languages.pack.dictionary != nil ? "No dictionary entry for “\(query)”." : "No \(Languages.learningInfo.name) dictionary yet: Explain (G) still works.")
                     .foregroundStyle(.secondary).font(.callout)
             } else {
                 let list = VStack(alignment: .leading, spacing: 10) {
@@ -550,10 +550,10 @@ struct EntryView: View {
                     Text("common").font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Capsule().fill(Color.green.opacity(0.7))).foregroundStyle(.white)
                 }
-                if let lv = JLPT.label(JLPT.level(result.headword, reading: result.reading)) {
+                if let lv = Languages.pack.levelLabel(result.headword, reading: result.reading) {
                     Text(lv).font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Capsule().fill(Color.accentColor.opacity(0.7))).foregroundStyle(.white)
-                        .help("JLPT \(lv) vocabulary")
+                        .help("\(Languages.pack.levelScaleName ?? "Level") \(lv) vocabulary")
                 }
                 if !result.reasons.isEmpty {
                     Text("« " + result.reasons.joined(separator: " « ")).font(.caption).foregroundStyle(.orange)
@@ -739,7 +739,7 @@ struct MarkdownExplanation: View {
     static func japaneseHead(_ s: String) -> (String, String?)? {
         guard let m = s.range(of: "^\\*\\*([^*]+)\\*\\*", options: .regularExpression) else { return nil }
         let word = String(s[m]).replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
-        guard word.contains(where: EpisodeVocab.isJapanese) else { return nil }
+        guard word.contains(where: Languages.pack.isLearningChar) else { return nil }
         var reading: String?
         let rest = s[m.upperBound...]
         if let r = rest.range(of: "^\\s*[（(]([ぁ-ゖァ-ヺー・\\s]+)[）)]", options: .regularExpression) {
@@ -1110,8 +1110,8 @@ struct SettingsView: View {
                     .help("How many key words Episode Prep picks for each episode (5–30)")
                 Stepper("Episode Prep grammar points: \(EpisodeGrammar.pointCount)", value: Binding(get: { EpisodeGrammar.pointCount }, set: { EpisodeGrammar.pointCount = $0; model.objectWillChange.send() }), in: 5...20)
                     .help("How many grammar points Episode Prep picks for each episode (5–20)")
-                Picker("My Japanese level", selection: Binding(get: { LearnerLevel.current }, set: { LearnerLevel.current = $0; model.objectWillChange.send() })) {
-                    ForEach(LearnerLevel.allCases) { Text($0.label).tag($0) }
+                Picker("My Japanese level", selection: Binding(get: { Languages.learnerLevel }, set: { Languages.learnerLevel = $0; model.objectWillChange.send() })) {
+                    ForEach(Languages.pack.learnerLevels) { Text($0.label).tag($0) }
                 }
                 .help("What counts as easy: the AI skips words and grammar at or below your level. Beginner also shows basic words in the All list")
                 Text("Sonnet takes about 10–20 s per list; Opus picks more carefully but can take a minute or more; Haiku is quickest. Saved lists keep the model that made them; use Regenerate in Episode Prep to redo one.")
@@ -1191,11 +1191,11 @@ struct AllWordsView: View {
     var body: some View {
         if let words {
             let known = model.knownWords
-            let level = LearnerLevel.current
-            let easy = words.filter { level.isEasy($0.jlpt) }.count
+            let level = Languages.learnerLevel
+            let easy = words.filter { level.isEasy($0.level) }.count
             let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
             let shown = words.filter { w in
-                (!hideKnown || known.isDisjoint(with: w.forms)) && (showEasy || !level.isEasy(w.jlpt)) &&
+                (!hideKnown || known.isDisjoint(with: w.forms)) && (showEasy || !level.isEasy(w.level)) &&
                 (q.isEmpty || w.word.contains(q) || (w.reading ?? "").contains(q) || w.gloss.lowercased().contains(q))
             }
             HStack {
@@ -1236,10 +1236,10 @@ struct WordRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(word.word).font(.system(size: 16, weight: .semibold))
                     if let r = word.reading { Text(r).font(.caption).foregroundStyle(.secondary) }
-                    if let lv = JLPT.label(word.jlpt) {
+                    if let lv = Languages.pack.levelLabel(word.level) {
                         Text(lv).font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(Color.accentColor.opacity(0.25)))
-                            .help("JLPT \(lv) vocabulary")
+                            .help("\(Languages.pack.levelScaleName ?? "Level") \(lv) vocabulary")
                     }
                     if lookedUp {
                         Image(systemName: "magnifyingglass").font(.caption2).foregroundStyle(.orange)

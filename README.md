@@ -10,7 +10,9 @@ of the words and grammar to learn before you watch.
 > [Claude Code](https://claude.com/claude-code), for my own use. It works well for me, but it has not been
 > reviewed or hardened the way a real product would be. Use at your own risk, and expect rough edges.
 
-![DualSub Player demo: dual subtitles, word lookup, Explain and Episode Prep](docs/demo.gif)
+![DualSub Player demo: both subtitles, clicking a word to look it up, then Explain](https://github.com/LefanTan/dualsub-player/raw/gh-pages/assets/demo.gif)
+
+**Website:** https://lefantan.github.io/dualsub-player/ · **Download:** [latest release](https://github.com/LefanTan/dualsub-player/releases/latest)
 
 ## Features
 
@@ -48,6 +50,13 @@ of the words and grammar to learn before you watch.
 Videos and subtitles are **not included**. Bring your own.
 
 ## Install
+
+**Download:** get `DualSub-Player.zip` from the [latest release](https://github.com/LefanTan/dualsub-player/releases/latest),
+unzip it and move *DualSub Player* to Applications. It isn't signed by Apple, so the first time macOS says it can't
+check the developer: right-click the app and choose **Open**, or go to System Settings ▸ Privacy & Security and click
+**Open Anyway**.
+
+**Or build it yourself:**
 
 ```bash
 git clone https://github.com/LefanTan/dualsub-player.git

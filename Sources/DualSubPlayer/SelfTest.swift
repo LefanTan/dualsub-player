@@ -50,9 +50,63 @@ enum SelfTest {
         }
     }
 
+    /// DUALSUB_DEMO=<dir>: frames for the site's demo GIF. Plays from DUALSUB_DEMO_T for a few seconds, looks up
+    /// DUALSUB_DEMO_WORD, then opens Explain on the line. Writes f0000.png… and concat.txt (ffmpeg concat list).
+    static func demo(_ dir: String) {
+        let m = PlayerModel.shared
+        let env = ProcessInfo.processInfo.environment
+        let t0 = Double(env["DUALSUB_DEMO_T"] ?? "0") ?? 0
+        let word = env["DUALSUB_DEMO_WORD"] ?? ""
+        let play = Double(env["DUALSUB_DEMO_PLAY"] ?? "2.5") ?? 2.5
+        var n = 0, list = ""
+        func frame(_ dur: Double) {
+            let name = String(format: "f%04d.png", n); n += 1
+            snapshot(dir + "/" + name)
+            list += "file '\(name)'\nduration \(dur)\n"
+        }
+        func wait(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
+        func every(_ step: Double, _ times: Int, _ then: @escaping () -> Void) {
+            if times == 0 { then(); return }
+            frame(step); wait(step) { every(step, times - 1, then) }
+        }
+        @MainActor func ready(_ k: Int, _ go: @escaping () -> Void) {   // wait for embedded English to be extracted
+            if m.sources[.en] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
+        }
+        ready(0) {
+        m.seek(to: t0)
+        m.player.play()
+        wait(1.0) {
+            every(0.2, Int(play / 0.2)) {
+                m.player.pause()
+                if let ja = m.jaLine, let r = ja.range(of: word) {
+                    m.select(line: ja, lineIndex: 0, start: ja.distance(from: ja.startIndex, to: r.lowerBound), length: word.count)
+                }
+                wait(0.8) {
+                    frame(2.2)
+                    m.closeLookup()
+                    m.explainCurrentLine()
+                    @MainActor func stream(_ k: Int) {
+                        if m.explainState?.loading == false || k > 90 {
+                            wait(0.5) {
+                                frame(3.0)
+                                try? list.write(toFile: dir + "/concat.txt", atomically: true, encoding: .utf8)
+                                log("demo frames: \(n), ja=\(m.jaLine ?? "-") en=\(m.enLine ?? "-")"); log("done")
+                            }
+                            return
+                        }
+                        frame(0.25); wait(0.5) { stream(k + 1) }
+                    }
+                    stream(0)
+                }
+            }
+        }
+        }
+    }
+
     static func run(out: String) {
         let m = PlayerModel.shared
         if let dir = ProcessInfo.processInfo.environment["DUALSUB_SCREENSHOTS"] { screenshots(dir); return }
+        if let dir = ProcessInfo.processInfo.environment["DUALSUB_DEMO"] { demo(dir); return }
         let seekTo = Double(ProcessInfo.processInfo.environment["DUALSUB_SEEK"] ?? "88") ?? 88
         log("windows: \(NSApp.windows.map { "\($0.title) visible=\($0.isVisible) \($0.frame)" })")
         log("current: \(m.current?.name ?? "nil"), item: \(m.player.currentItem != nil), duration: \(m.duration), status: \(m.status ?? "-"), error: \(m.errorMessage ?? "-")")
@@ -213,6 +267,8 @@ enum SelfTest {
             let st = m.vocabState
             if let e = st?.error { log("PREP error: \(e)") }
             log("PREP tabs: key words \(st?.result?.words.count ?? -1), grammar \(st?.grammar?.count ?? -1), all words \(st?.allWords?.count ?? -1), patterns \(st?.allPatterns?.count ?? -1), review \(m.lookedUp.count) [\(m.lookedUp.map(\.word).joined(separator: ", "))]")
+            m.vocabState?.tab = .vocab
+            snapshot(out + ".vocab.png")
             m.vocabState?.tab = .all
             after(1) {
                 snapshot(out + ".all.png")

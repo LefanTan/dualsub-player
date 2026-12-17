@@ -43,6 +43,7 @@ struct ShortcutGroup: Identifiable {
             Shortcut(keys: "?", action: "Show these shortcuts", test: ("?", 44, true)),
             Shortcut(keys: "Esc", action: "Close the lookup, Explain or Episode Prep", test: ("", 53, false)),
             Shortcut(keys: "⌘O", action: "Open a folder"),
+            Shortcut(keys: "⌘,", action: "Settings (also the gear button)"),
         ]),
     ]
 }
@@ -91,6 +92,7 @@ enum ToolbarTips {
         case "EN": return "Show / hide English subtitles (E)"
         case "Subtitle Settings": return "Subtitle settings: sources, timing, size, lookup"
         case "Keyboard Shortcuts": return "Keyboard shortcuts (?)"
+        case "Settings": return "Settings: AI, models, Episode Prep, voice, your level (⌘,)"
         case "Hide Sidebar", "Show Sidebar": return "Show / hide the video list"
         default: return nil
         }

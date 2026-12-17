@@ -33,6 +33,8 @@ struct ContentView: View {
                         Button { model.showShortcuts.toggle() } label: { Label("Keyboard Shortcuts", systemImage: "keyboard") }
                             .help("Keyboard shortcuts (?)")
                             .popover(isPresented: $model.showShortcuts, arrowEdge: .bottom) { ShortcutsView() }
+                        SettingsLink { Label("Settings", systemImage: "gearshape") }
+                            .help("Settings: AI, models, Episode Prep, voice, your level (⌘,)")
                     }
                 }
                 .navigationTitle(model.current?.name ?? "DualSub Player")
@@ -625,6 +627,10 @@ struct SettingsPopover: View {
                 Toggle("Show furigana above Japanese line", isOn: $model.showFurigana).help("Readings in small kana above kanji")
                 Toggle("Play next episode automatically", isOn: Binding(get: { model.autoplayNext }, set: { model.autoplayNext = $0 }))
                     .help("When a video ends, start the next one in the folder")
+            }
+            Section {
+                SettingsLink { Text("More settings: AI, Episode Prep, voice, your level…") }
+                    .help("Open the Settings window (⌘,)")
             }
         }
         .formStyle(.grouped)

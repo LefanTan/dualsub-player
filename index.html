@@ -109,7 +109,7 @@ footer a{color:var(--fg)}
     <a class="btn primary" href="https://github.com/LefanTan/dualsub-player/releases/latest">Download for Mac</a>
     <a class="btn ghost" href="https://github.com/LefanTan/dualsub-player">View on GitHub</a>
    </div>
-   <div class="small">Free and open source · macOS 14+ · Apple silicon · vibe-coded with Claude</div>
+   <div class="small">Free and open source · macOS 14+ · Apple silicon · vibe-coded with Claude<br>Bring your own videos and subtitle files: DualSub doesn't include or download any.</div>
   </div>
   <video class="shot" src="assets/demo.mp4" poster="assets/poster.jpg" autoplay muted loop playsinline width="1200" height="894"
    aria-label="Demo: playing a scene with both subtitles, clicking a word to look it up, then opening Explain"></video>
@@ -136,15 +136,23 @@ footer a{color:var(--fg)}
   <p class="sub">Built for immersion: stay in the show and still learn from every line.</p>
   <div class="grid">
    <div class="card"><div class="ico">💬</div><h3>Dual subtitles</h3><p>Two languages on screen together, paired automatically by file name, each with its own size and timing.</p></div>
-   <div class="card"><div class="ico">🔍</div><h3>Click to look up</h3><p>Click or drag any word for its reading, meanings and level, even when it's conjugated.</p></div>
-   <div class="card"><div class="ico">✨</div><h3>Explain <kbd>G</kbd></h3><p>AI breaks the current line down: a natural translation, a literal gloss and every grammar point.</p></div>
+   <div class="card"><div class="ico">🔍</div><h3>Click to look up</h3><p>Click or drag any word. Japanese has a built-in dictionary with readings, levels and conjugations; other languages get Explain.</p></div>
+   <div class="card"><div class="ico">✨</div><h3>Explain <kbd>G</kbd></h3><p>AI breaks the current line down in your language: a natural translation, every grammar point and the key words.</p></div>
    <div class="card"><div class="ico">📖</div><h3>Episode Prep <kbd>V</kbd></h3><p>The key words and grammar of an episode, with real lines from it, to study before you watch.</p></div>
-   <div class="card"><div class="ico">🔊</div><h3>Hear it</h3><p>A natural voice for any word or line, or replay the original line from the show.</p></div>
+   <div class="card"><div class="ico">🔊</div><h3>Hear it</h3><p>Apple's voice for any language (a natural VOICEVOX voice for Japanese), or replay the original line from the show.</p></div>
    <div class="card"><div class="ico">⚡</div><h3>Just works</h3><p>Plays MKV files, finds subtitles next to each video, fixes their timing and remembers where you stopped.</p></div>
+  </div>
+  <div class="split" style="margin-top:56px">
+   <div>
+    <h2>Any language pair</h2>
+    <p class="sub" style="margin-bottom:16px">Pick the language you're learning and your own in Settings. Every folder can have its own pair, and DualSub offers to switch when a folder's subtitles are in another language.</p>
+    <p class="sub" style="margin:0">Known words, your level and your lookups are kept separately for each language you learn.</p>
+   </div>
+   <img class="shot" src="assets/settings.jpg" alt="Settings window, Languages tab: the language you're learning, your language, your level and this folder's languages" loading="lazy" width="900" height="882">
   </div>
   <div class="pair" style="margin-top:40px">
    <figure><img class="shot" src="assets/lookup.jpg" alt="Lookup card with the reading, level and meanings of a clicked word" loading="lazy" width="1600" height="1191"><figcaption>Click a word: reading, level and meanings</figcaption></figure>
-   <figure><img class="shot" src="assets/explain.jpg" alt="Explain panel with a translation, literal gloss and grammar notes" loading="lazy" width="1600" height="1191"><figcaption>Explain: the grammar of the whole line</figcaption></figure>
+   <figure><img class="shot" src="assets/explain.jpg" alt="Explain panel with a translation and grammar notes" loading="lazy" width="1600" height="1191"><figcaption>Explain: the grammar of the whole line</figcaption></figure>
   </div>
  </div>
 </section>
@@ -180,13 +188,13 @@ footer a{color:var(--fg)}
 <section id="start">
  <div class="wrap">
   <h2>Get started</h2>
-  <p class="sub">Videos and subtitles aren't included: bring your own.</p>
+  <p class="sub"><b>You bring the videos and find the subtitles yourself.</b> DualSub doesn't include, stream or download any videos or subtitle files: it plays the ones you already have on your Mac.</p>
   <ol class="steps">
    <li><h3>Download or build</h3><p>Get the app from the <a href="https://github.com/LefanTan/dualsub-player/releases/latest">latest release</a> and move it to Applications. The first time, right-click it and choose Open (it isn't from the App Store). Or build it yourself:</p>
     <pre><code>git clone https://github.com/LefanTan/dualsub-player.git
 cd dualsub-player && ./scripts/build-app.sh</code></pre></li>
    <li><h3>Open a folder of videos</h3><p>Drop a folder or a video on the window. Every episode shows up in the sidebar.</p></li>
-   <li><h3>Put subtitles next to each video</h3><p>Name them after the video, with the language code: <code>episode.ja.srt</code> and <code>episode.en.srt</code> (ASS and VTT work too). Subtitles inside MKV files are found automatically.</p></li>
+   <li><h3>Find subtitles and put them next to each video</h3><p>Get subtitle files for each episode in the language you're learning and in yours, then name them after the video with the language code: <code>episode.ja.srt</code> and <code>episode.en.srt</code>, or <code>episode.es.srt</code> for Spanish (ASS and VTT work too). Subtitle tracks inside MKV files are picked up automatically.</p></li>
    <li><h3>Optional: turn on AI</h3><p>Explain and Episode Prep use Claude, through your Claude subscription or an API key. Everything else works offline.</p></li>
   </ol>
  </div>
@@ -197,8 +205,8 @@ cd dualsub-player && ./scripts/build-app.sh</code></pre></li>
   <h2>Questions</h2>
   <details><summary>Does it cost anything?</summary><p>No. The app is free and open source (MIT). The AI features use your own Claude plan or API key.</p></details>
   <details><summary>Does it work on Windows or Linux?</summary><p>No, it's a native Mac app (macOS 14 or later, Apple silicon).</p></details>
-  <details><summary>Which languages can I learn?</summary><p>Japanese is fully supported today, with a built-in dictionary, levels and a natural voice. Spanish and Mandarin are next, and any language already gets dual subtitles and the AI features.</p></details>
-  <details><summary>Where do I get subtitles?</summary><p>Many video files already include subtitles, and the app finds them. Otherwise, look for subtitle files for your episode in the language you're learning and save them next to the video.</p></details>
+  <details><summary>Which languages can I learn?</summary><p>Any language works today: dual subtitles, Explain, Episode Prep, AI translation and Apple's voice for that language. Japanese also has a built-in dictionary, JLPT levels, furigana and a natural voice. Built-in dictionaries for Spanish and Mandarin are next.</p></details>
+  <details><summary>Does it come with videos or subtitles?</summary><p>No. You bring your own videos and find the subtitle files yourself; DualSub doesn't include or download either. Many video files (MKV especially) already contain subtitle tracks, and the app uses them automatically. Otherwise, find subtitle files for the episode in the language you're learning and in yours, and save them next to the video named like <code>episode.ja.srt</code> and <code>episode.en.srt</code>. If you only have them in the language you're learning, AI translation can make yours.</p></details>
   <details><summary>Who made this?</summary><p>It's a personal project, built almost entirely by prompting Claude Code. It works well for daily use but hasn't been hardened like a commercial app, so expect rough edges and report them on GitHub.</p></details>
  </div>
 </section>

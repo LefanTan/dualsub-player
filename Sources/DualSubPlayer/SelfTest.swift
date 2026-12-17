@@ -71,7 +71,7 @@ enum SelfTest {
             frame(step); wait(step) { every(step, times - 1, then) }
         }
         @MainActor func ready(_ k: Int, _ go: @escaping () -> Void) {   // wait for embedded English to be extracted
-            if m.sources[.support] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
+            if m.tracks[.support] != nil || k > 60 { go() } else { wait(0.5) { ready(k + 1, go) } }
         }
         ready(0) {
         m.seek(to: t0)

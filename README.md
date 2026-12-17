@@ -19,7 +19,7 @@ of the words and grammar to learn before you watch.
 - **Dual subtitles**: Japanese on top, English below, each with its own size, timing offset and show/hide.
 - **Click to look up**: click, drag or double-click any Japanese word for the reading and meanings from a built-in
   dictionary (JMdict), including conjugated forms (忘れてた → 忘れる).
-- **Explain (AI)**: a side panel that breaks the current line down into a translation, a literal gloss and its grammar.
+- **Explain (AI)**: a side panel that breaks the current line down into a translation and its grammar.
 - **Episode Prep**: before an episode, the key words (20 by default) and grammar points (10) that matter most for it,
   picked by AI, with real lines from the episode that you can click to jump to. Plus, without AI: *All* lists every
   word in the episode in order, the Grammar tab lists every pattern found, and *Review* collects the words you looked

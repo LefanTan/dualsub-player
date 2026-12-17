@@ -67,7 +67,6 @@ enum Prompts {
     lines only as context. Write in English, concisely, in exactly this Markdown format and nothing else:
 
     **Translation:** a natural English translation
-    **Literal:** a word-by-word gloss keeping Japanese order (e.g. ground-meat and daikon buy-NMLZ forgot-had-SFP)
 
     ## Grammar
     - **exact form as it appears** — what it is and what it means here. Register and nuance (casual, rough, childish, \

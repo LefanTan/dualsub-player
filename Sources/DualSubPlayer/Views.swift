@@ -704,7 +704,9 @@ struct MarkdownExplanation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, raw in
+            // Older saved explanations have a word-by-word "Literal" gloss; it is no longer shown.
+            ForEach(Array(text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("**Literal:**") }
+                .enumerated()), id: \.offset) { _, raw in
                 row(raw.trimmingCharacters(in: .whitespaces))
             }
         }

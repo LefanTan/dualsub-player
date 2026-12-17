@@ -50,7 +50,7 @@ Technical notes moved from the README. Everything here describes the current cod
   lookup card show N5–N1 tags, *All* hides words at or below your level (a checkbox shows them), and Key words skips them
   unless the episode has too few words left. Words not on the lists (names, rare or specialised words) stay untagged.
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
-  translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
+  translation, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
   Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
   `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.

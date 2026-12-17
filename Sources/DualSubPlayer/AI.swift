@@ -479,7 +479,6 @@ final class DataBox: @unchecked Sendable {
 enum MockAI {
     static let explainMarkdown = """
     **Translation:** [mock] Oh no! I forgot to buy the ground meat and daikon!
-    **Literal:** [mock] not-good! ground-meat and daikon buy-NMLZ forgot-had-SFP
 
     ## Grammar
     - **忘れてた** — = 忘れていた, casual contraction of 〜ていた ("had forgotten"). Dropping い is standard in casual speech.
@@ -509,7 +508,6 @@ enum MockAI {
         }
         return ([
             "translation": "[mock] Oh no! I forgot to buy the ground meat and daikon!",
-            "literal": "[mock] Not good! Ground-meat and daikon buy-NOM forgot-had-PRT.",
             "grammar": [["form": "忘れてた", "meaning": "= 忘れていた (had forgotten), casual contraction of 〜ていた",
                          "notes": "Dropping い from 〜ている/〜ていた is standard in casual speech."]],
             "vocab": [["word": "ひき肉", "reading": "ひきにく", "meaning": "ground meat"]],

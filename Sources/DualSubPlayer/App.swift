@@ -341,6 +341,31 @@ enum CommandLineTool {
             }
             sem.wait()
             return true
+        case "--baseline":
+            // --baseline video: deterministic dump of everything local (subtitles, tokens, lookups, readings, levels,
+            // candidates, patterns) to compare behaviour before and after a refactor.
+            let url = URL(fileURLWithPath: args[2])
+            let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
+            print("cues \(ja.count) / \(en?.count ?? -1)")
+            for c in ja { print("L \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
+            for c in (en ?? []).prefix(400) { print("S \(c.start) \(c.text.replacingOccurrences(of: "\n", with: " / "))") }
+            for c in ja.prefix(120) {
+                let line = EpisodeVocab.clean(c.text)
+                let toks = JMDict.tokenize(line)
+                print("T " + toks.map { $0.text + ($0.isWord ? "" : "~") }.joined(separator: "|"))
+                if let t = toks.first(where: \.isWord) {
+                    let chars = Array(line)
+                    let (len, res) = JMDict.shared.scan(String(chars[t.offset...]))
+                    print("K \(len) " + res.prefix(3).map { "\($0.headword)[\($0.reading ?? "")]\($0.reasons)\(JLPT.level($0.headword, reading: $0.reading) ?? 0)" }.joined(separator: " "))
+                }
+                print("R \(JMDict.reading(of: line) ?? "-")")
+            }
+            for w in EpisodeCoverage.words(ja: ja, en: en) { print("W \(w.word) \(w.reading ?? "") \(w.jlpt ?? 0) \(w.count) \(w.gloss)") }
+            for p in EpisodeCoverage.patterns(ja: ja, en: en) { print("P \(p.label) \(p.count) \(p.examples.map { $0.hit ?? "" })") }
+            for c in EpisodeVocab.candidates(ja: ja, known: EpisodeVocab.knownWords(), limit: 150) { print("C \(c.headword) \(c.count) \(c.jlpt ?? 0) \(c.cues.prefix(5))") }
+            for c in EpisodeVocab.candidates(ja: ja, known: [], limit: 150, includeBasic: true) { print("B \(c.headword) \(c.count)") }
+            for g in EpisodeGrammar.scan(ja: ja) { print("G \(g.label) \(g.count)") }
+            exit(0)
         case "--embedded":
             let url = URL(fileURLWithPath: args[2])
             for e in EmbeddedSubtitle.list(url) {

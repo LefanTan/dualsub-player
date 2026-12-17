@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DualSub Player: dual subtitle video player for learning languages on Mac</title>
+<meta name="description" content="Watch shows with two subtitles at once: the language you're learning on top, yours below. Click any word to look it up, get AI grammar explanations, and prep vocab before each episode. Free and open source for macOS.">
+<link rel="canonical" href="https://lefantan.github.io/dualsub-player/">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="DualSub Player: learn languages from the shows you love">
+<meta property="og:description" content="Two subtitles at once, a dictionary one click away, AI grammar explanations and episode vocab prep. Free for Mac.">
+<meta property="og:url" content="https://lefantan.github.io/dualsub-player/">
+<meta property="og:image" content="https://lefantan.github.io/dualsub-player/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="DualSub Player: learn languages from the shows you love">
+<meta name="twitter:description" content="Two subtitles at once, a dictionary one click away, AI grammar explanations and episode vocab prep. Free for Mac.">
+<meta name="twitter:image" content="https://lefantan.github.io/dualsub-player/assets/social-preview.png">
+<meta name="color-scheme" content="light dark">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"DualSub Player","operatingSystem":"macOS 14 or later",
+ "applicationCategory":"EducationalApplication","description":"Dual subtitle video player for learning languages: two subtitles at once, click-to-lookup dictionary, AI grammar explanations and episode vocab prep.",
+ "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT",
+ "url":"https://lefantan.github.io/dualsub-player/","downloadUrl":"https://github.com/LefanTan/dualsub-player/releases/latest",
+ "image":"https://lefantan.github.io/dualsub-player/assets/social-preview.png"}
+</script>
+<style>
+:root{--bg:#fff;--fg:#1d1d24;--muted:#5d5d6e;--card:#f5f4fa;--line:#e4e2ee;--coral:#ff6f5e;--coral-d:#e85a49;
+ --hero1:#2a2470;--hero2:#5b3aa8;--kbd:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#121218;--fg:#ececf3;--muted:#a3a3b5;--card:#1c1b26;--line:#2c2a3a;--kbd:#262434}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+img,video{max-width:100%;height:auto;display:block}
+.shot{border-radius:12px;box-shadow:0 18px 50px rgba(20,10,60,.25);border:1px solid rgba(255,255,255,.08)}
+/* hero */
+.hero{background:linear-gradient(135deg,var(--hero1),var(--hero2));color:#fff;padding:72px 0 64px}
+.hero .wrap{display:grid;grid-template-columns:1fr 1.25fr;gap:48px;align-items:center}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.brand img{width:64px;height:64px}
+.brand span{font-weight:700;font-size:22px;letter-spacing:-.01em}
+h1{font-size:46px;line-height:1.08;letter-spacing:-.025em;margin:0 0 18px}
+.hero p.lead{font-size:20px;color:rgba(255,255,255,.85);margin:0 0 28px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:12px;font-weight:600;text-decoration:none;font-size:16px}
+.btn.primary{background:var(--coral);color:#fff}
+.btn.primary:hover{background:var(--coral-d)}
+.btn.ghost{border:1px solid rgba(255,255,255,.4);color:#fff}
+.btn.ghost:hover{background:rgba(255,255,255,.1)}
+.small{font-size:14px;color:rgba(255,255,255,.7)}
+/* sections */
+section{padding:80px 0;border-bottom:1px solid var(--line)}
+h2{font-size:34px;letter-spacing:-.02em;margin:0 0 12px;line-height:1.15}
+.sub{color:var(--muted);font-size:19px;margin:0 0 40px;max-width:720px}
+.callouts{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:28px}
+.callouts div{background:var(--card);border-radius:12px;padding:16px 18px;font-size:15px;color:var(--muted)}
+.callouts b{display:block;color:var(--fg);font-size:16px;margin-bottom:4px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.card{background:var(--card);border-radius:16px;padding:24px;border:1px solid var(--line)}
+.card .ico{font-size:26px;line-height:1;margin-bottom:12px}
+.card h3{margin:0 0 6px;font-size:18px}
+.card p{margin:0;color:var(--muted);font-size:15.5px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.pair figcaption{color:var(--muted);font-size:14px;margin-top:10px;text-align:center}
+figure{margin:0}
+.split{display:grid;grid-template-columns:1fr 1.4fr;gap:48px;align-items:center}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.key{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:12px;font-size:15px}
+kbd{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--kbd);border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:3px 8px;white-space:nowrap}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
+ol.steps li{counter-increment:s;background:var(--card);border-radius:16px;padding:24px 24px 24px 70px;position:relative;border:1px solid var(--line)}
+ol.steps li::before{content:counter(s);position:absolute;left:22px;top:22px;width:32px;height:32px;border-radius:50%;background:var(--coral);color:#fff;font-weight:700;display:grid;place-items:center}
+ol.steps h3{margin:0 0 6px;font-size:18px}
+ol.steps p{margin:0;color:var(--muted);font-size:15.5px}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;font-size:13.5px;margin:10px 0 0}
+pre code{border:0;padding:0;background:none}
+details{border-bottom:1px solid var(--line);padding:18px 0}
+details summary{font-weight:600;font-size:18px;cursor:pointer;list-style:none}
+details summary::after{content:"+";float:right;color:var(--muted)}
+details[open] summary::after{content:"−"}
+details p{color:var(--muted);margin:10px 0 0}
+.note{color:var(--muted);font-size:15px;margin-top:22px}
+footer{padding:48px 0 64px;color:var(--muted);font-size:14.5px}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px}
+footer a{color:var(--fg)}
+@media (max-width:860px){
+ .hero .wrap,.split,.pair{grid-template-columns:1fr}
+ .grid,.callouts{grid-template-columns:1fr}
+ .keys{grid-template-columns:repeat(2,1fr)}
+ ol.steps{grid-template-columns:1fr}
+ h1{font-size:36px}
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+ <div class="wrap">
+  <div>
+   <div class="brand"><img src="assets/icon.png" alt="" width="64" height="64"><span>DualSub Player</span></div>
+   <h1>Learn languages from the shows you love.</h1>
+   <p class="lead">Two subtitles at once, the language you're learning on top and yours below, with a dictionary one click away.</p>
+   <div class="btns">
+    <a class="btn primary" href="https://github.com/LefanTan/dualsub-player/releases/latest">Download for Mac</a>
+    <a class="btn ghost" href="https://github.com/LefanTan/dualsub-player">View on GitHub</a>
+   </div>
+   <div class="small">Free and open source · macOS 14+ · Apple silicon · vibe-coded with Claude</div>
+  </div>
+  <video class="shot" src="assets/demo.mp4" poster="assets/poster.jpg" autoplay muted loop playsinline width="1200" height="894"
+   aria-label="Demo: playing a scene with both subtitles, clicking a word to look it up, then opening Explain"></video>
+ </div>
+</header>
+
+<main>
+<section id="look">
+ <div class="wrap">
+  <h2>Both subtitles, right where you need them</h2>
+  <p class="sub">Read the line in the language you're learning, glance down when you're lost, and keep watching.</p>
+  <img class="shot" src="assets/main.jpg" alt="The player with a line in the learning language on top and its translation below" loading="lazy" width="1600" height="1191">
+  <div class="callouts">
+   <div><b>The line you're learning</b>Large and clear on top. Click, drag or double-click any word.</div>
+   <div><b>Your language below</b>Smaller and dimmer, so your eyes stay on the original.</div>
+   <div><b>Your whole folder</b>Episodes in a sidebar, with progress saved for each one.</div>
+  </div>
+ </div>
+</section>
+
+<section id="features">
+ <div class="wrap">
+  <h2>Everything you need to understand a scene</h2>
+  <p class="sub">Built for immersion: stay in the show and still learn from every line.</p>
+  <div class="grid">
+   <div class="card"><div class="ico">💬</div><h3>Dual subtitles</h3><p>Two languages on screen together, paired automatically by file name, each with its own size and timing.</p></div>
+   <div class="card"><div class="ico">🔍</div><h3>Click to look up</h3><p>Click or drag any word for its reading, meanings and level, even when it's conjugated.</p></div>
+   <div class="card"><div class="ico">✨</div><h3>Explain <kbd>G</kbd></h3><p>AI breaks the current line down: a natural translation, a literal gloss and every grammar point.</p></div>
+   <div class="card"><div class="ico">📖</div><h3>Episode Prep <kbd>V</kbd></h3><p>The key words and grammar of an episode, with real lines from it, to study before you watch.</p></div>
+   <div class="card"><div class="ico">🔊</div><h3>Hear it</h3><p>A natural voice for any word or line, or replay the original line from the show.</p></div>
+   <div class="card"><div class="ico">⚡</div><h3>Just works</h3><p>Plays MKV files, finds subtitles next to each video, fixes their timing and remembers where you stopped.</p></div>
+  </div>
+  <div class="pair" style="margin-top:40px">
+   <figure><img class="shot" src="assets/lookup.jpg" alt="Lookup card with the reading, level and meanings of a clicked word" loading="lazy" width="1600" height="1191"><figcaption>Click a word: reading, level and meanings</figcaption></figure>
+   <figure><img class="shot" src="assets/explain.jpg" alt="Explain panel with a translation, literal gloss and grammar notes" loading="lazy" width="1600" height="1191"><figcaption>Explain: the grammar of the whole line</figcaption></figure>
+  </div>
+ </div>
+</section>
+
+<section id="prep">
+ <div class="wrap split">
+  <div>
+   <h2>Before you watch</h2>
+   <p class="sub" style="margin-bottom:16px">Episode Prep picks the words and grammar that matter most in the episode, at your level, with the lines they appear in.</p>
+   <p class="sub" style="margin:0">Learn them in five minutes, then recognise them as they come up. Words you looked up while watching are kept in a Review list.</p>
+  </div>
+  <img class="shot" src="assets/vocab.jpg" alt="Episode Prep panel listing key words with example lines" loading="lazy" width="1600" height="1191">
+ </div>
+</section>
+
+<section id="keys">
+ <div class="wrap">
+  <h2>Keyboard first</h2>
+  <p class="sub">Every action has a key. Press <kbd>?</kbd> in the app for the full list.</p>
+  <div class="keys">
+   <div class="key"><kbd>Space</kbd>Play / pause</div>
+   <div class="key"><kbd>← →</kbd>Back / forward 5 s</div>
+   <div class="key"><kbd>A</kbd> <kbd>D</kbd>Previous / next line</div>
+   <div class="key"><kbd>S</kbd>Replay the line</div>
+   <div class="key"><kbd>G</kbd>Explain the line</div>
+   <div class="key"><kbd>V</kbd>Episode Prep</div>
+   <div class="key"><kbd>P</kbd>Hear the word</div>
+   <div class="key"><kbd>?</kbd>All shortcuts</div>
+  </div>
+ </div>
+</section>
+
+<section id="start">
+ <div class="wrap">
+  <h2>Get started</h2>
+  <p class="sub">Videos and subtitles aren't included: bring your own.</p>
+  <ol class="steps">
+   <li><h3>Download or build</h3><p>Get the app from the <a href="https://github.com/LefanTan/dualsub-player/releases/latest">latest release</a> and move it to Applications. The first time, right-click it and choose Open (it isn't from the App Store). Or build it yourself:</p>
+    <pre><code>git clone https://github.com/LefanTan/dualsub-player.git
+cd dualsub-player && ./scripts/build-app.sh</code></pre></li>
+   <li><h3>Open a folder of videos</h3><p>Drop a folder or a video on the window. Every episode shows up in the sidebar.</p></li>
+   <li><h3>Put subtitles next to each video</h3><p>Name them after the video, with the language code: <code>episode.ja.srt</code> and <code>episode.en.srt</code> (ASS and VTT work too). Subtitles inside MKV files are found automatically.</p></li>
+   <li><h3>Optional: turn on AI</h3><p>Explain and Episode Prep use Claude, through your Claude subscription or an API key. Everything else works offline.</p></li>
+  </ol>
+ </div>
+</section>
+
+<section id="faq">
+ <div class="wrap">
+  <h2>Questions</h2>
+  <details><summary>Does it cost anything?</summary><p>No. The app is free and open source (MIT). The AI features use your own Claude plan or API key.</p></details>
+  <details><summary>Does it work on Windows or Linux?</summary><p>No, it's a native Mac app (macOS 14 or later, Apple silicon).</p></details>
+  <details><summary>Which languages can I learn?</summary><p>Japanese is fully supported today, with a built-in dictionary, levels and a natural voice. Spanish and Mandarin are next, and any language already gets dual subtitles and the AI features.</p></details>
+  <details><summary>Where do I get subtitles?</summary><p>Many video files already include subtitles, and the app finds them. Otherwise, look for subtitle files for your episode in the language you're learning and save them next to the video.</p></details>
+  <details><summary>Who made this?</summary><p>It's a personal project, built almost entirely by prompting Claude Code. It works well for daily use but hasn't been hardened like a commercial app, so expect rough edges and report them on GitHub.</p></details>
+ </div>
+</section>
+</main>
+
+<footer>
+ <div class="wrap">
+  <div><a href="https://github.com/LefanTan/dualsub-player">GitHub</a> · MIT license</div>
+  <div>Dictionary: <a href="https://www.edrdg.org/jmdict/j_jmdict.html">JMdict</a> (CC BY-SA 4.0) · JLPT lists: Jonathan Waller (CC BY) ·
+   Voice: <a href="https://voicevox.hiroshiba.jp/">VOICEVOX</a> and Open JTalk</div>
+ </div>
+</footer>
+</body>
+</html>

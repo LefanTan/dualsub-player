@@ -7,6 +7,9 @@ you watch. It works with any language pair; **Japanese** has the deepest support
 dictionary from JMdict, JLPT levels, furigana and natural VOICEVOX voices), and other languages run on AI and Apple's
 voices.
 
+**You bring the videos and find the subtitles yourself.** DualSub doesn't include, stream or download any videos or
+subtitle files; it plays the ones on your Mac (see [Using it](#using-it)).
+
 > [!NOTE]
 > **This is a vibe-coded personal project.** It was built almost entirely by prompting
 > [Claude Code](https://claude.com/claude-code), for my own use. It works well for me, but it has not been
@@ -59,7 +62,8 @@ voices.
   [Claude Code](https://claude.com/claude-code) signed in with a Claude subscription (the default; requests count
   toward your plan), or an Anthropic API key. Everything else works offline.
 
-Videos and subtitles are **not included**. Bring your own.
+Videos and subtitles are **not included**, and the app doesn't download them: bring your own videos and find the
+subtitle files yourself.
 
 ## Install
 
@@ -81,7 +85,9 @@ The first build downloads JMdict and builds the dictionary (about 50 MB, not sto
 ## Using it
 
 1. **File ▸ Open Folder…** (⌘O), or drag a folder or video onto the window.
-2. Name subtitle files after the video, with a language tag (two- or three-letter codes or the English name):
+2. Find subtitle files for each episode, in the language you're learning and in yours (many MKV files already contain
+   subtitle tracks, which are used automatically). Save them next to the video, named after it with a language tag
+   (two- or three-letter codes or the English name):
 
    ```
    Episode 01.mkv

@@ -1,14 +1,16 @@
-# DualSub Player
+# DualSub Player: a dual-subtitle video player for Mac to learn Japanese
 
-**Watch Japanese shows with Japanese and English subtitles at the same time, and click any word to look it up.**
-A native macOS video player for learning Japanese through immersion.
+**Watch anime and Japanese TV with Japanese and English subtitles at the same time, and click any word to look it up.**
+DualSub Player is a free, open-source macOS video player for learning Japanese through immersion: dual subtitles,
+a built-in Japanese–English dictionary (JMdict) with JLPT levels, AI grammar explanations, and an Episode Prep list
+of the words and grammar to learn before you watch.
 
 > [!NOTE]
 > **This is a vibe-coded personal project.** It was built almost entirely by prompting
 > [Claude Code](https://claude.com/claude-code), for my own use. It works well for me, but it has not been
 > reviewed or hardened the way a real product would be. Use at your own risk, and expect rough edges.
 
-![Main window: Japanese and English subtitles together](docs/screenshots/main.png)
+![DualSub Player demo: dual subtitles, word lookup, Explain and Episode Prep](docs/demo.gif)
 
 ## Features
 

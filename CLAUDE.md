@@ -63,6 +63,9 @@ Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the
   screenshots, `assets/social-preview.png`) are frames from a real episode and live **only** on `gh-pages`, never on
   `main`. To take them down, replace them and force-push `gh-pages` (or delete the branch); `main` is untouched.
   The README's demo GIF links to `https://github.com/LefanTan/dualsub-player/raw/gh-pages/assets/demo.gif`.
+- `gh-pages` also holds `google4ad965bdff5150fa.html` (Google Search Console ownership check, exactly
+  `google-site-verification: google4ad965bdff5150fa.html`, no trailing newline) and `.nojekyll`. Never delete or
+  change them, including when force-pushing the branch.
 - No show names in any text on the site or README.
 - Regenerate the demo: `DUALSUB_DEMO=<dir> DUALSUB_DEMO_T=<seconds> DUALSUB_DEMO_WORD=<word> DUALSUB_OPEN=<video>
   DUALSUB_SELFTEST=<dir>/x.png .build/debug/DualSubPlayer` writes frames and `concat.txt`; build `demo.mp4` (h264,

@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Episode grammar: the 6–8 grammar patterns most worth knowing before watching.
+// MARK: - Episode grammar: the grammar patterns most worth knowing before watching (10 by default).
 //
 // A local pre-scan counts ~40 common conversational patterns (contractions, rough/childish speech,
 // conditionals, sentence-final particles…) and lists the cues they occur in; Claude (sonnet) picks
@@ -26,8 +26,8 @@ enum EpisodeGrammar {
         ("〜てしまう", "[てで]しま[うっいわえ]"),
         ("〜なきゃ / 〜なくちゃ / 〜ねば (must)", "なきゃ|なくちゃ|なければ|なくては|ねば"),
         ("〜なさい", "なさい"),
-        ("〜ておく / 〜とく", "[てで]お[くきかけい]|[とど][くきかけ](?=[^ぁ-ん]|$)"),
-        ("〜てくる / 〜ていく", "[てで](く[るれ]|き[たま]|い[くかっけ])"),
+        ("〜ておく / 〜とく", "[てで]お[くきかけい]|[とど][くきけ](?=[^ぁ-ん]|$)"),
+        ("〜てくる / 〜ていく", "[てで](くる|き[たま]|い[くかっけ])"),
         ("〜てもいい / 〜てはいけない / 〜ちゃだめ", "[てで]も(いい|良い|構わ)|[てで]は(いけ|だめ|ならな)|[ちじ]ゃ(いけ|だめ|ダメ)"),
         ("〜ばいい / 〜たらいい", "ば(いい|良い)|たら(いい|良い)"),
         ("〜たら (if / when)", "[たっだ]ら(?!い)"),
@@ -79,10 +79,22 @@ enum EpisodeGrammar {
         return out.sorted { $0.count > $1.count }
     }
 
-    static let instructions = """
-    You are an experienced Japanese teacher. A learner (comfortable with JLPT N5–N4 basics) is about to watch the \
+    /// How many grammar points the AI picks (Settings or the panel's menu; 5–20, default 10).
+    static var pointCount: Int {
+        get { let n = UserDefaults.standard.integer(forKey: "prepGrammar"); return n == 0 ? 10 : min(20, max(5, n)) }
+        set { UserDefaults.standard.set(min(20, max(5, newValue)), forKey: "prepGrammar") }
+    }
+    static let pointCountChoices = [5, 8, 10, 12, 15, 20]
+
+    static func instructions(count n: Int) -> String {
+        instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
+            .replacingOccurrences(of: "{LEVEL}", with: LearnerLevel.current.promptDescription)
+    }
+
+    private static let instructionsTemplate = """
+    You are an experienced Japanese teacher. A learner ({LEVEL}) is about to watch the \
     episode below with Japanese subtitles. Besides vocabulary, the grammar of real dialogue often loses them. \
-    Prepare a short grammar briefing: the 6 to 8 grammar points that will most help them follow THIS episode.
+    Prepare a short grammar briefing: the {N} grammar points that will most help them follow THIS episode.
 
     You get the full Japanese script (cue number, time, text) and a pre-scan that counts common conversational \
     patterns with the cues they appear in (the counts are rough hints; read the actual lines).
@@ -136,7 +148,7 @@ enum EpisodeGrammar {
     static func knownGrammar() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: "knownGrammar") ?? []) }
     static func setKnownGrammar(_ s: Set<String>) { UserDefaults.standard.set(s.sorted(), forKey: "knownGrammar") }
 
-    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String) {
+    static func run(video: URL, ja: [Cue], en: [Cue]?, known: Set<String>, model: String = AI.prepModel, count: Int = EpisodeGrammar.pointCount) async throws -> (points: [GrammarPoint], seconds: Double, usage: String, model: String, requested: Int) {
         let t0 = Date()
         guard !ja.isEmpty else { throw EpisodeVocab.Failure(message: "This episode has no Japanese subtitles.") }
         let title = video.deletingPathExtension().lastPathComponent
@@ -149,7 +161,7 @@ enum EpisodeGrammar {
 
         let json: Any, usage: ClaudeClient.Usage
         do {
-            (json, usage) = try await AI.json(instructions: instructions, context: script, user: user, schema: schema,
+            (json, usage) = try await AI.json(instructions: instructions(count: count), context: script, user: user, schema: schema,
                                               effort: "low", model: model, timeout: EpisodeVocab.timeout)
         } catch {
             if Date().timeIntervalSince(t0) >= EpisodeVocab.timeout - 2 { throw EpisodeVocab.Failure(message: "Claude took longer than \(Int(EpisodeVocab.timeout)) s. Try again.") }
@@ -177,6 +189,6 @@ enum EpisodeGrammar {
             if points.count == 8 { break }
         }
         guard !points.isEmpty else { throw EpisodeVocab.Failure(message: "Claude didn't return usable grammar points. Try again.") }
-        return (points, Date().timeIntervalSince(t0), usage.summary, model)
+        return (points, Date().timeIntervalSince(t0), usage.summary, model, count)
     }
 }

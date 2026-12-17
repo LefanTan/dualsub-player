@@ -327,6 +327,7 @@ struct JapaneseLine: View {
                 .onEnded { v in
                     if dragAnchor != nil {
                         model.lookup(phrase: model.selectedText)
+                        model.recordLookup()
                     } else if let i = charIndex(at: v.location, strict: true) {
                         click(at: i, count: NSApp.currentEvent?.clickCount ?? 1, shift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.shift))
                     }
@@ -360,6 +361,7 @@ struct JapaneseLine: View {
         } else {
             model.select(line: text, lineIndex: 0, start: tok.start, length: tok.length, extend: shift)
         }
+        model.recordLookup()
     }
 
     /// The tokenizer's word containing global character `i`.
@@ -762,20 +764,26 @@ struct PrepModelMenu: View {
             Picker("Words: \(EpisodeVocab.wordCount)", selection: Binding(get: { EpisodeVocab.wordCount }, set: { EpisodeVocab.wordCount = $0; model.objectWillChange.send() })) {
                 ForEach(EpisodeVocab.wordCountChoices, id: \.self) { Text("\($0) words").tag($0) }
             }
+            Picker("Grammar points: \(EpisodeGrammar.pointCount)", selection: Binding(get: { EpisodeGrammar.pointCount }, set: { EpisodeGrammar.pointCount = $0; model.objectWillChange.send() })) {
+                ForEach(EpisodeGrammar.pointCountChoices, id: \.self) { Text("\($0) points").tag($0) }
+            }
             Divider()
             Button(regenerateTitle) { model.openVocab(regenerate: true) }.disabled(busy)
         } label: {
             Text(AI.label(AI.prepModel)).font(.caption)
         }
         .menuStyle(.borderlessButton).fixedSize()
-        .help("New Episode Prep lists: \(EpisodeVocab.wordCount) words with \(AI.label(AI.prepModel)). Click to change, or to regenerate this list")
+        .help("New Episode Prep lists: \(EpisodeVocab.wordCount) words and \(EpisodeGrammar.pointCount) grammar points with \(AI.label(AI.prepModel)). Click to change, or to regenerate this list")
     }
 
     /// "Regenerate with Sonnet", or "Regenerate with 15 words" when the open list has a different size.
     var regenerateTitle: String {
         let n = EpisodeVocab.wordCount
         let saved = model.vocabState?.result.map { $0.requested ?? 10 }
-        let words = saved != nil && saved != n ? "\(n) words" : nil
+        let savedG = model.vocabState?.result.map { $0.grammarRequested ?? 8 }
+        let g = EpisodeGrammar.pointCount
+        let parts = [saved != nil && saved != n ? "\(n) words" : nil, savedG != nil && savedG != g ? "\(g) grammar points" : nil].compactMap { $0 }
+        let words = parts.isEmpty ? nil : parts.joined(separator: ", ")
         let m = model.vocabState?.result.map { $0.model != AI.prepModel } == true ? AI.label(AI.prepModel) : nil
         switch (m, words) {
         case let (m?, w?): return "Regenerate with \(m), \(w)"
@@ -806,11 +814,19 @@ struct VocabPanel: View {
                     Text(model.current?.name ?? st.video.deletingPathExtension().lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Picker("", selection: Binding(get: { model.vocabState?.tab ?? .vocab }, set: { model.vocabState?.tab = $0 })) {
-                        Text(st.result.map { "Vocab (\($0.words.count))" } ?? "Vocab").tag(PrepTab.vocab)
-                        Text(st.grammar.map { "Grammar (\($0.count))" } ?? "Grammar").tag(PrepTab.grammar)
+                        Text(st.result.map { "Key words \($0.words.count)" } ?? "Key words").tag(PrepTab.vocab)
+                        Text(st.grammar.map { "Grammar \($0.count)" } ?? "Grammar").tag(PrepTab.grammar)
+                        Text(st.allWords.map { "All \($0.count)" } ?? "All").tag(PrepTab.all)
+                        if !model.lookedUp.isEmpty { Text("Review \(model.lookedUp.count)").tag(PrepTab.review) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().help("Switch between the episode's vocab and grammar")
-                    if st.tab == .vocab { vocab(st) } else { grammar(st) }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .help("Key words and Grammar: picked by AI. All: every word in the episode. Review: words you looked up")
+                    switch st.tab {
+                    case .vocab: vocab(st)
+                    case .grammar: grammar(st)
+                    case .all: AllWordsView(words: st.allWords)
+                    case .review: ReviewView()
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -848,7 +864,7 @@ struct VocabPanel: View {
     @ViewBuilder func grammar(_ st: VocabState) -> some View {
         if st.grammarLoading {
             loading(since: st.grammarStarted, "Asking Claude (\(AI.label(EpisodeGrammar.model))) for the episode's key grammar…",
-                    "Picking the 6–8 grammar points that matter most for following this episode's dialogue.")
+                    "Picking the \(EpisodeGrammar.pointCount) grammar points that matter most for following this episode's dialogue.")
         }
         if let err = st.grammarError {
             Text(err).foregroundStyle(.red).textSelection(.enabled)
@@ -857,9 +873,10 @@ struct VocabPanel: View {
         if let g = st.grammar {
             ForEach(Array(g.enumerated()), id: \.offset) { i, p in GrammarCard(index: i + 1, point: p) }
             if let sec = st.grammarSeconds {
-                Text("made with \(AI.label(st.grammarModel ?? st.result?.model ?? EpisodeGrammar.model)) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
+                Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(st.grammarModel ?? st.result?.model ?? EpisodeGrammar.model)) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
             }
         }
+        PatternsSection(patterns: st.allPatterns)
     }
 }
 
@@ -1073,7 +1090,13 @@ struct SettingsView: View {
                 }
                 .help("Which Claude model builds Episode Prep's vocab and grammar lists (V)")
                 Stepper("Episode Prep words: \(EpisodeVocab.wordCount)", value: Binding(get: { EpisodeVocab.wordCount }, set: { EpisodeVocab.wordCount = $0; model.objectWillChange.send() }), in: 5...30)
-                    .help("How many words Episode Prep lists for each episode (5–30)")
+                    .help("How many key words Episode Prep picks for each episode (5–30)")
+                Stepper("Episode Prep grammar points: \(EpisodeGrammar.pointCount)", value: Binding(get: { EpisodeGrammar.pointCount }, set: { EpisodeGrammar.pointCount = $0; model.objectWillChange.send() }), in: 5...20)
+                    .help("How many grammar points Episode Prep picks for each episode (5–20)")
+                Picker("My Japanese level", selection: Binding(get: { LearnerLevel.current }, set: { LearnerLevel.current = $0; model.objectWillChange.send() })) {
+                    ForEach(LearnerLevel.allCases) { Text($0.label).tag($0) }
+                }
+                .help("What counts as easy: the AI skips words and grammar at or below your level. Beginner also shows basic words in the All list")
                 Text("Sonnet takes about 10–20 s per list; Opus picks more carefully but can take a minute or more; Haiku is quickest. Saved lists keep the model that made them; use Regenerate in Episode Prep to redo one.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Prepare an explanation when I pause", isOn: Binding(get: { model.prefetchExplain }, set: { model.prefetchExplain = $0 }))
@@ -1123,6 +1146,163 @@ struct SettingsView: View {
         DispatchQueue.global().async {
             let s = AI.statusDescription()
             DispatchQueue.main.async { status = s }
+        }
+    }
+}
+
+// MARK: - Episode Prep: every word, every pattern, review
+
+/// A row's small icon button (borderless, fixed size).
+private struct RowIcon: View {
+    var symbol: String
+    var help: String
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 12)) }
+            .buttonStyle(.borderless).help(help)
+    }
+}
+
+/// All words: every word in the episode in order of first appearance, with a filter box.
+struct AllWordsView: View {
+    @EnvironmentObject var model: PlayerModel
+    var words: [EpisodeWord]?
+    @State private var filter = ""
+    @State private var hideKnown = false
+
+    var body: some View {
+        if let words {
+            let known = model.knownWords
+            let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+            let shown = words.filter { w in
+                (!hideKnown || known.isDisjoint(with: w.forms)) &&
+                (q.isEmpty || w.word.contains(q) || (w.reading ?? "").contains(q) || w.gloss.lowercased().contains(q))
+            }
+            HStack {
+                TextField("Filter words or meanings", text: $filter).textFieldStyle(.roundedBorder)
+                    .help("Show only words whose spelling, reading or meaning contains this")
+                Toggle("Hide known", isOn: $hideKnown).toggleStyle(.checkbox).fixedSize()
+                    .help("Hide words you marked as known")
+            }
+            Text("\(words.count) words in this episode, in the order they first appear (no AI). Click a time to jump there.")
+                .font(.caption).foregroundStyle(.secondary)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(shown) { w in WordRow(word: w, known: !known.isDisjoint(with: w.forms), lookedUp: model.isLookedUp(w.forms)) }
+            }
+        } else {
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Finding every word…").foregroundStyle(.secondary) }
+        }
+    }
+}
+
+struct WordRow: View {
+    @EnvironmentObject var model: PlayerModel
+    var word: EpisodeWord
+    var known: Bool
+    var lookedUp: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button { model.jump(to: word.first) } label: {
+                Text(EpisodeVocab.timestamp(word.first.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain).frame(width: 36, alignment: .trailing)
+            .help("Jump to its first line: \(word.first.ja)")
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(word.word).font(.system(size: 16, weight: .semibold))
+                    if let r = word.reading { Text(r).font(.caption).foregroundStyle(.secondary) }
+                    if lookedUp {
+                        Image(systemName: "magnifyingglass").font(.caption2).foregroundStyle(.orange)
+                            .help("You looked this up while watching")
+                    }
+                }
+                Text(word.gloss).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Text("×\(word.count)").font(.caption2).foregroundStyle(.tertiary).help("Appears \(word.count) times")
+            SpeakButton(text: word.word, reading: word.reading, size: 11)
+            RowIcon(symbol: "book", help: "Look it up in the dictionary") { model.lookup(phrase: word.word) }
+            RowIcon(symbol: known ? "checkmark.circle.fill" : "checkmark.circle",
+                    help: known ? "Known: click to remove from your known words" : "I know this: add to your known words") {
+                known ? word.forms.forEach { model.unmarkKnown($0) } : model.markKnown(word.word)
+            }
+        }
+        .padding(.vertical, 3)
+        .opacity(known ? 0.45 : 1)
+        .textSelection(.enabled)
+    }
+}
+
+/// Every grammar pattern and conjugation found locally, under the AI's key points.
+struct PatternsSection: View {
+    @EnvironmentObject var model: PlayerModel
+    var patterns: [PatternHit]?
+    @State private var expanded: Set<String> = []
+
+    var body: some View {
+        if let patterns, !patterns.isEmpty {
+            Divider().padding(.vertical, 4)
+            Text("Every pattern in this episode (\(patterns.count))").font(.headline)
+            Text("Found by the app, no AI: conjugations and common patterns with how many lines use them. Explain asks Claude about an example line.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(patterns) { p in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Button {
+                            if expanded.contains(p.id) { expanded.remove(p.id) } else { expanded.insert(p.id) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: expanded.contains(p.id) ? "chevron.down" : "chevron.right").font(.caption2)
+                                Text(p.label).font(.system(size: 14, weight: .semibold)).foregroundStyle(.orange)
+                            }
+                        }
+                        .buttonStyle(.plain).help(expanded.contains(p.id) ? "Hide examples" : "Show examples")
+                        Spacer()
+                        Text("\(p.count) line\(p.count == 1 ? "" : "s")").font(.caption2).foregroundStyle(.tertiary)
+                        if let e = p.examples.first {
+                            Button("Explain") { model.explain(line: e.ja) }.controlSize(.small)
+                                .help("Explain the first example line with AI (G); V brings you back here")
+                        }
+                    }
+                    ForEach(expanded.contains(p.id) ? p.examples : Array(p.examples.prefix(1)), id: \.self) { e in ExampleRow(example: e) }
+                }
+                .padding(.vertical, 2)
+            }
+        } else if patterns == nil {
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Finding every pattern…").foregroundStyle(.secondary) }
+        }
+    }
+}
+
+/// Review: words looked up while watching this episode.
+struct ReviewView: View {
+    @EnvironmentObject var model: PlayerModel
+
+    var body: some View {
+        Text("Words you looked up in this episode, most recent last.").font(.caption).foregroundStyle(.secondary)
+        ForEach(model.lookedUp) { w in
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(w.word).font(.system(size: 18, weight: .semibold))
+                    if let r = w.reading, r != w.word { Text(r).font(.caption).foregroundStyle(.secondary) }
+                    if w.times > 1 { Text("×\(w.times)").font(.caption2).foregroundStyle(.tertiary).help("Looked up \(w.times) times") }
+                    Spacer()
+                    SpeakButton(text: w.word, reading: w.reading, size: 11)
+                    RowIcon(symbol: "book", help: "Look it up in the dictionary") { model.lookup(phrase: w.word) }
+                    let known = model.knownWords.contains(w.word)
+                    RowIcon(symbol: known ? "checkmark.circle.fill" : "checkmark.circle",
+                            help: known ? "Known: click to remove from your known words" : "I know this: add to your known words") {
+                        known ? model.unmarkKnown(w.word) : model.markKnown(w.word)
+                    }
+                    RowIcon(symbol: "xmark", help: "Remove from this list") { model.forgetLookup(w.word) }
+                }
+                Text(w.gloss).font(.caption).foregroundStyle(.secondary)
+                ExampleRow(example: VocabExample(ja: w.line, en: nil, start: w.start))
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            .textSelection(.enabled)
         }
     }
 }

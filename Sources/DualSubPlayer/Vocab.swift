@@ -42,11 +42,12 @@ struct VocabResult: Codable, Equatable {
     var grammarSeconds: Double?
     var grammarUsage: String?
     var grammarModel: String?
+    var grammarRequested: Int?
     /// Words asked for (nil in lists saved before the count was a setting: those asked for 10).
     var requested: Int?
 }
 
-enum PrepTab: String { case vocab, grammar }
+enum PrepTab: String { case vocab, grammar, all, review }
 
 struct VocabState: Equatable {
     var video: URL
@@ -63,7 +64,11 @@ struct VocabState: Equatable {
     var grammarSeconds: Double?
     var grammarUsage: String?
     var grammarModel: String?
+    var grammarRequested: Int?
     var tab: PrepTab = .vocab
+    /// Local, no-AI coverage: every word and every grammar pattern found in the episode.
+    var allWords: [EpisodeWord]?
+    var allPatterns: [PatternHit]?
 }
 
 enum EpisodeVocab {
@@ -152,7 +157,7 @@ enum EpisodeVocab {
             .replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
     }
 
-    static func candidates(ja: [Cue], known: Set<String>, limit: Int = 90) -> [Candidate] {
+    static func candidates(ja: [Cue], known: Set<String>, limit: Int = 90, includeBasic: Bool = LearnerLevel.current == .beginner) -> [Candidate] {
         guard let dict = Optional(JMDict.shared), dict.isAvailable else { return [] }
         var byID: [Int: Candidate] = [:]
         for (ci, cue) in ja.enumerated() {
@@ -175,10 +180,10 @@ enum EpisodeVocab {
                 // Show kana-written words in kana (うさぎ, not 兎).
                 if !surface.contains(where: isKanji), usuallyKana { head = r.term }
                 let forms = Set(e.kanji + e.kana)
-                if !basic.isDisjoint(with: [head, r.term]) { continue }
+                if !includeBasic, !basic.isDisjoint(with: [head, r.term]) { continue }
                 if !known.isDisjoint(with: forms) { continue }
                 if len == 1 && isKanaOnly(head) { continue }
-                if e.common && isKanaOnly(head) && head.count <= 3 { continue }   // ほら, よし, だめ…
+                if !includeBasic, e.common && isKanaOnly(head) && head.count <= 3 { continue }   // ほら, よし, だめ…
                 var c = byID[e.id] ?? Candidate(id: e.id, headword: head, reading: r.reading,
                                                 glosses: Array((e.senses.first?.g ?? []).prefix(3)) + (e.senses.dropFirst().first?.g.prefix(1) ?? []),
                                                 pos: e.pos, common: e.common, forms: forms)
@@ -192,17 +197,20 @@ enum EpisodeVocab {
 
     // MARK: Step 2 — Claude picks the top N
 
-    /// How many words Episode Prep lists (Settings or the panel's menu; 5–30, default 15).
+    /// How many words Episode Prep lists (Settings or the panel's menu; 5–30, default 20).
     static var wordCount: Int {
-        get { let n = UserDefaults.standard.integer(forKey: "prepWords"); return n == 0 ? 15 : min(30, max(5, n)) }
+        get { let n = UserDefaults.standard.integer(forKey: "prepWords"); return n == 0 ? 20 : min(30, max(5, n)) }
         set { UserDefaults.standard.set(min(30, max(5, newValue)), forKey: "prepWords") }
     }
     static let wordCountChoices = [5, 10, 15, 20, 25, 30]
 
-    static func instructions(count n: Int) -> String { instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)") }
+    static func instructions(count n: Int) -> String {
+        instructionsTemplate.replacingOccurrences(of: "{N}", with: "\(n)")
+            .replacingOccurrences(of: "{LEVEL}", with: LearnerLevel.current.promptDescription)
+    }
 
     private static let instructionsTemplate = """
-    You are an experienced Japanese teacher. A learner (comfortable with JLPT N5–N4 basics, still building vocabulary) \
+    You are an experienced Japanese teacher. A learner ({LEVEL}, still building vocabulary) \
     is about to watch the episode below with Japanese subtitles and wants a short reading list first: the {N} words that \
     will most help them follow THIS episode.
 
@@ -358,19 +366,24 @@ extension PlayerModel {
 
     func toggleVocab() { vocabState == nil ? openVocab() : closeVocab() }
 
+    /// Opens Episode Prep on a given tab (e.g. back from an Explain started in the Grammar tab).
+    func openVocab(tab: PrepTab) { openVocab(); vocabState?.tab = tab }
+
     func openVocab(regenerate: Bool = false) {
         guard let item = current else { flash("Open an episode first"); return }
         guard let ja = tracks[.ja]?.cues, !ja.isEmpty else { flash("This episode has no Japanese subtitles"); return }
         if isPlaying { player.pause() }
         if explainState != nil { closeExplain() }
         let en = tracks[.en]?.cues, url = item.url
-        let tab = vocabState?.tab ?? .vocab
+        let tab = vocabState?.tab ?? (lastPrepTab == .review && lookedUp.isEmpty ? .vocab : lastPrepTab)
         if !regenerate, let r = EpisodeVocab.cached(url) {
             vocabState = VocabState(video: url, loading: false, result: r, fromCache: true, grammar: r.grammar,
                                     grammarSeconds: r.grammarSeconds, grammarUsage: r.grammarUsage,
-                                    grammarModel: r.grammarModel ?? (r.grammar == nil ? nil : r.model))
+                                    grammarModel: r.grammarModel ?? (r.grammar == nil ? nil : r.model),
+                                    grammarRequested: r.grammarRequested)
             vocabState?.tab = tab
             if r.grammar == nil { startGrammar(url: url, ja: ja, en: en) }   // upgrade a vocab-only list
+            startCoverage(url: url, ja: ja, en: en)
             return
         }
         vocabTask?.cancel()
@@ -397,6 +410,19 @@ extension PlayerModel {
             }
         }
         startGrammar(url: url, ja: ja, en: en)
+        startCoverage(url: url, ja: ja, en: en)
+    }
+
+    /// Builds the All words list and every grammar pattern (local, about a second) in the background.
+    private func startCoverage(url: URL, ja: [Cue], en: [Cue]?) {
+        Task {
+            let (w, p) = await Task.detached(priority: .userInitiated) {
+                (EpisodeCoverage.words(ja: ja, en: en), EpisodeCoverage.patterns(ja: ja, en: en))
+            }.value
+            guard vocabState?.video == url else { return }
+            vocabState?.allWords = w
+            vocabState?.allPatterns = p
+        }
     }
 
     func regenerateGrammar() {
@@ -422,6 +448,7 @@ extension PlayerModel {
                 vocabState?.grammarSeconds = g.seconds
                 vocabState?.grammarUsage = g.usage
                 vocabState?.grammarModel = g.model
+                vocabState?.grammarRequested = g.requested
                 savePrep()
             } catch is CancellationError {
             } catch {
@@ -439,11 +466,13 @@ extension PlayerModel {
         r.grammarSeconds = st.grammarSeconds ?? r.grammarSeconds
         r.grammarUsage = st.grammarUsage ?? r.grammarUsage
         r.grammarModel = st.grammarModel ?? r.grammarModel
+        r.grammarRequested = st.grammarRequested ?? r.grammarRequested
         vocabState?.result = r
         EpisodeVocab.save(r, for: st.video)
     }
 
     func closeVocab() {
+        if let t = vocabState?.tab { lastPrepTab = t }
         vocabTask?.cancel(); vocabTask = nil
         grammarTask?.cancel(); grammarTask = nil
         vocabState = nil
@@ -482,7 +511,7 @@ extension PlayerModel {
             do {
                 async let g = try? EpisodeGrammar.run(video: next, ja: ja, en: en, known: knownG)
                 var r = try await EpisodeVocab.run(video: next, ja: ja, en: en, known: known) { _ in }
-                if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage; r.grammarModel = g.model }
+                if let g = await g { r.grammar = g.points; r.grammarSeconds = g.seconds; r.grammarUsage = g.usage; r.grammarModel = g.model; r.grammarRequested = g.requested }
                 EpisodeVocab.save(r, for: next)
                 NSLog("DualSub vocab: prepared next episode (%.1fs)", r.seconds)
             } catch { NSLog("DualSub vocab (next episode) error: %@", error.localizedDescription) }

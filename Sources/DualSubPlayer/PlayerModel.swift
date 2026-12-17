@@ -96,6 +96,10 @@ final class PlayerModel: ObservableObject {
     // Episode vocab
     @Published var vocabState: VocabState?
     @Published var knownWords: Set<String> = EpisodeVocab.knownWords()
+    /// Words looked up in the current episode (Episode Prep's Review tab).
+    @Published var lookedUp: [LookedUpWord] = []
+    /// Episode Prep's tab when it was last closed (V reopens it there, e.g. after an Explain from the Grammar tab).
+    var lastPrepTab: PrepTab = .vocab
     @AppStorage("prepareVocabNext") var prepareVocabNext = false { willSet { objectWillChange.send() } }
     var vocabTask: Task<Void, Never>?
     var grammarTask: Task<Void, Never>?
@@ -184,6 +188,7 @@ final class PlayerModel: ObservableObject {
     func play(_ item: VideoItem, autoplay: Bool = true) {
         savePosition(force: true)
         current = item
+        lookedUp = LookupLog.words(for: item.url)
         UserDefaults.standard.set(item.url.path, forKey: "lastVideo")
         errorMessage = nil
         closeLookup()

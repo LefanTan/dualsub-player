@@ -82,6 +82,7 @@ enum SelfTest {
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_VOCAB"] == "1" { vocabTests(out); return }
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_UI"] == "1" { uiTests(out); return }
                         if ProcessInfo.processInfo.environment["DUALSUB_TEST_VOICE"] == "1" { voiceTest(); return }
+                        if ProcessInfo.processInfo.environment["DUALSUB_TEST_PREP"] == "1" { prepTabs(out); return }
                         snapshot(out)
                         keyTests()
                     }
@@ -198,6 +199,32 @@ enum SelfTest {
     }
 
     /// P speaks the lookup word (its kana reading) with a ja-JP voice; Explain bullets yield word + reading.
+    /// DUALSUB_TEST_PREP=1 (with DUALSUB_AI_MOCK=1): Episode Prep tabs; a click lookup lands in Review. Screenshot per tab.
+    static func prepTabs(_ out: String) {
+        let m = PlayerModel.shared
+        m.closeLookup(); m.player.pause()
+        if let ja = m.jaLine, let tok = JMDict.tokenize(ja).first(where: \.isWord) {
+            m.select(line: ja, lineIndex: 0, start: tok.offset, length: tok.text.count); m.recordLookup()
+        }
+        m.closeLookup()
+        m.openVocab()
+        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated { f() } } }
+        after(4) {
+            let st = m.vocabState
+            log("PREP tabs: key words \(st?.result?.words.count ?? -1), grammar \(st?.grammar?.count ?? -1), all words \(st?.allWords?.count ?? -1), patterns \(st?.allPatterns?.count ?? -1), review \(m.lookedUp.count) [\(m.lookedUp.map(\.word).joined(separator: ", "))]")
+            m.vocabState?.tab = .all
+            after(1) {
+                snapshot(out + ".all.png")
+                m.vocabState?.tab = .review
+                after(1) {
+                    snapshot(out + ".review.png")
+                    m.vocabState?.tab = .grammar
+                    after(1) { snapshot(out + ".grammar.png"); log("done") }
+                }
+            }
+        }
+    }
+
     /// DUALSUB_TEST_VOICE=1: real VOICEVOX synthesis of a few clips, timed.
     static func voiceTest() {
         let m = PlayerModel.shared

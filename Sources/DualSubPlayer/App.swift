@@ -297,6 +297,22 @@ enum CommandLineTool {
             }
             sem.wait()
             return true
+        case "--coverage":
+            // --coverage video.mkv: the All words and every-pattern lists (local, no AI), with timing.
+            let url = URL(fileURLWithPath: args[2])
+            let (ja, en) = EpisodeVocab.loadSubtitles(for: url)
+            let t0 = Date()
+            let words = EpisodeCoverage.words(ja: ja, en: en)
+            let t1 = Date()
+            let pats = EpisodeCoverage.patterns(ja: ja, en: en)
+            print(String(format: "%d Japanese lines · %d words (%.2f s) · %d patterns (%.2f s) · level %@", ja.count, words.count,
+                         t1.timeIntervalSince(t0), pats.count, Date().timeIntervalSince(t1), LearnerLevel.current.rawValue))
+            for w in words.prefix(Int(args.count > 3 ? args[3] : "25") ?? 25) {
+                print("  \(EpisodeVocab.timestamp(w.first.start))  \(w.word) \(w.reading ?? "")  ×\(w.count)  \(w.gloss)")
+            }
+            print("patterns:")
+            for p in pats { print("  ×\(p.count)  \(p.label)  — \(p.examples.first.map { "\($0.ja) [\($0.hit ?? "")]" } ?? "")") }
+            exit(0)
         case "--vocab":
             // --vocab video.mkv [--fresh]: build (or show the saved) episode vocab + grammar and print it.
             let sem = DispatchSemaphore(value: 0)

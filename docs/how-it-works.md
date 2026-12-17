@@ -30,15 +30,23 @@ Technical notes moved from the README. Everything here describes the current cod
   Explain's *Play original* replays the line's audio from the episode and returns to where you were.
   Settings shows the voice in use and links to System Settings to download an Enhanced/Premium voice.
 - **Lookup card** closes on a click outside it, Esc (even while typing in its search box) or when playback resumes.
-- **Episode Prep (V, or the 📖 あ button)** has two tabs. *Vocab* lists the words most worth learning (15 by default; change it in Settings or the panel's model menu) before you watch: the app
+- **Episode Prep (V, or the 📖 あ button)** has up to four tabs. *Key words* lists the words most worth learning (20 by default; change it in Settings or the panel's model menu) before you watch: the app
   scans every Japanese subtitle line for dictionary words (skipping grammar words, basics, names and words you
   marked *I know this*), then Claude (Sonnet) ranks them by importance to the episode and difficulty, with a
   short meaning, JLPT-style level, a spoiler-free note and real example lines (click one to jump there).
   Lists are saved per episode; *Regenerate* redoes one (the `--vocab` command line prints one as Markdown). Settings can prepare the next episode's
   list in the background.
-  *Grammar* lists the 6–8 grammar points that matter most for the episode's dialogue (casual contractions, rough /
+  *Grammar* lists the grammar points (10 by default) that matter most for the episode's dialogue (casual contractions, rough /
   childish / dialect speech, conditionals, passive…) with meaning, register, how it's formed and 2–3 real lines with
   the pattern highlighted. A local pre-scan of ~40 patterns guides Claude; both lists are made in parallel (~15–20 s).
+  Below them, *Every pattern in this episode* is built without AI: the dictionary's conjugation rules for every
+  word (〜てる, 〜ちゃう, passive, causative, volitional…) plus a regex scan for particles and set phrases, with how
+  many lines use each and example lines; *Explain* sends an example line to Explain (V brings you back).
+  *All* lists every word the dictionary finds in the episode in order of first appearance (no AI, about a second),
+  with a filter box; known words are dimmed. *Review* appears once you look something up: every word you clicked
+  or dragged in this episode, with the line it was in (saved in `lookups.json`).
+  *My Japanese level* (Settings) goes into the AI prompts so they skip easier items; Beginner also shows basic
+  words in *All*. There is no JLPT word list in the app, so the level doesn't filter the *All* list beyond that.
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
   translation, a literal gloss, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
   and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;

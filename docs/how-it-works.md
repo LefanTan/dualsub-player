@@ -66,9 +66,10 @@ words, known grammar, My level and the lookup history are saved per learning lan
   words in *All*. Words get JLPT levels from `Resources/jlpt.tsv` (Jonathan Waller's lists, CC BY): *All* and the
   lookup card show N5–N1 tags, *All* hides words at or below your level (a checkbox shows them), and Key words skips them
   unless the episode has too few words left. Words not on the lists (names, rare or specialised words) stay untagged.
-- **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** opens a side panel with a natural
-  translation, each grammar point (e.g. 忘れてた = casual 〜ていた) with nuance and register notes,
-  and key vocabulary. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
+- **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** asks Claude a plain question, the
+  way you would in a chat: the line, a blank line, then "Explain this grammar" (with "Answer in <your language>" as
+  the system prompt when your language isn't English). The free-form answer is shown as formatted Markdown
+  (headings, lists, tables), with orange, speakable words in the learning language. The answer streams in as it's written (first words in about 1–3 s with Sonnet, the default;
   Haiku and Opus are in Settings) and stops with a message after 90 s. Answers are cached in
   `~/Library/Application Support/DualSubPlayer/explain`. Optional: prepare the explanation whenever you pause.
 - **Translate with AI** (Subtitles menu) translates the whole learning-language track into your language, in chunks of 150 lines

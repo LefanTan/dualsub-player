@@ -688,10 +688,10 @@ enum SelfTest {
                     check("LANG LOOKUP", m.lookupQuery == "Kioto" && m.results.isEmpty, "query '\(m.lookupQuery)', \(m.results.count) dictionary results (no Spanish dictionary: the card offers Explain)")
                 } else { check("LANG LOOKUP", false, "no token Kioto in \(Languages.pack.tokenize(m.learnLine ?? "").map(\.text))") }
                 m.closeLookup()
-                let prompts = [Prompts.explainInstructions, Prompts.translateInstructions(title: "t"), EpisodeVocab.instructions(count: 5), EpisodeGrammar.instructions(count: 5)]
+                let prompts = [Prompts.translateInstructions(title: "t"), EpisodeVocab.instructions(count: 5), EpisodeGrammar.instructions(count: 5)]
                 let leaks = ["Japanese", "JMdict", "hiragana", "N5", "〜", "kanji"].filter { w in prompts.contains { $0.contains(w) } }
                 check("LANG PROMPTS", prompts.allSatisfy { $0.contains("Spanish") } && leaks.isEmpty && !prompts.contains { $0.contains("{") && $0.contains("}") && $0.range(of: "\\{[A-Z_]+\\}", options: .regularExpression) != nil },
-                      "all 4 prompts name Spanish; Japanese-only words found: \(leaks.isEmpty ? "none" : leaks.joined(separator: ", "))")
+                      "translate and Episode Prep prompts name Spanish (Explain is the bare line + \"Explain this grammar\"); Japanese-only words found: \(leaks.isEmpty ? "none" : leaks.joined(separator: ", "))")
                 Speech.shared.speak("Hola")
                 after(0.5) {
                     check("LANG VOICE", Speech.shared.last?.language.hasPrefix("es") == true, "spoke with \(Speech.shared.last?.language ?? "nil") (\(Speech.voiceDescription))")

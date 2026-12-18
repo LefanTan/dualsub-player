@@ -90,23 +90,13 @@ enum Prompts {
         "additionalProperties": false,
     ]
 
+    /// Explain is a plain question, the way you'd ask it in a chat: the line, then "Explain this grammar".
+    /// The system prompt only names the answer language when it isn't English.
     static var explainInstructions: String {
-        fill("""
-        You are a friendly, precise {LEARN} teacher. A student watching a {LEARN} show paused on one subtitle line. \
-        Explain it so they understand both what it means and how the grammar produces that meaning. Use the neighbouring \
-        lines only as context. Write in {SUPPORT}, concisely, in exactly this Markdown format and nothing else \
-        (keep the headings in English):
-
-        **Translation:** a natural {SUPPORT} translation
-
-        ## Grammar
-        - **exact form as it appears** — what it is and what it means here. Register and nuance ({REGISTERS}), \
-        sound changes, common pitfalls.
-        (one bullet per grammar point, in order: {GRAMMAR_ORDER}; skip trivial points)
-
-        ## Vocabulary
-        - **dictionary form**{READING} — short meaning
-        """)
+        Languages.support == "en" ? "" : "Answer in \(Languages.supportName)."
+    }
+    static func explainUser(_ line: String) -> String {
+        line.replacingOccurrences(of: "\n", with: " ") + "\n\nExplain this grammar"
     }
 }
 
@@ -239,16 +229,9 @@ extension PlayerModel {
     }
 
     private func explainRequest(for line: String) -> (key: String, user: String) {
-        let (prev, next) = neighbours(of: line)
         let model = AI.explainModel
-        let key = AICache.key([line, prev, next, "explain-md-v2", model] + Languages.cacheTag)
-        let user = """
-        Previous line: \(prev.isEmpty ? "(none)" : prev.replacingOccurrences(of: "\n", with: " / "))
-        LINE TO EXPLAIN: \(line.replacingOccurrences(of: "\n", with: " / "))
-        Next line: \(next.isEmpty ? "(none)" : next.replacingOccurrences(of: "\n", with: " / "))
-        (From: \(current?.name ?? "a \(Languages.learningInfo.name) show"))
-        """
-        return (key, user)
+        let key = AICache.key([line, "explain-plain-v1", model, Languages.supportName])
+        return (key, Prompts.explainUser(line))
     }
 
     static func cachedExplanation(_ key: String) -> String? {

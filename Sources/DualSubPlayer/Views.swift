@@ -726,40 +726,116 @@ struct ExplainPanel: View {
 
 /// Renders the small Markdown dialect the Explain prompt asks for, line by line, so a
 /// half-written answer already looks right while it streams.
+/// Renders the free-form Markdown answer: headings, paragraphs, bullet and numbered lists (nested), quotes,
+/// tables, code blocks and rules. Bold forms in the learning language are orange and speakable.
 struct MarkdownExplanation: View {
     var text: String
 
+    enum Block {
+        case heading(Int, String), para(String), bullet(Int, String), numbered(Int, String, String)
+        case quote(String), table([[String]]), code(String), rule
+    }
+
+    static func blocks(_ text: String) -> [Block] {
+        var out: [Block] = []
+        let lines = text.components(separatedBy: "\n")
+            // Older saved explanations have a word-by-word "Literal" gloss; it is not shown.
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("**Literal:**") }
+        var i = 0
+        func indent(_ l: String) -> Int { l.prefix(while: { $0 == " " || $0 == "\t" }).count / 2 }
+        while i < lines.count {
+            let raw = lines[i], t = raw.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { i += 1; continue }
+            if t.hasPrefix("```") {
+                var code: [String] = []; i += 1
+                while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") { code.append(lines[i]); i += 1 }
+                out.append(.code(code.joined(separator: "\n"))); i += 1; continue
+            }
+            if t.hasPrefix("|") {
+                var rows: [[String]] = []
+                while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    let r = lines[i].trimmingCharacters(in: .whitespaces)
+                    let cells = r.trimmingCharacters(in: CharacterSet(charactersIn: "|")).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    if !cells.allSatisfy({ $0.allSatisfy { "-: ".contains($0) } }) { rows.append(cells) }
+                    i += 1
+                }
+                out.append(.table(rows)); continue
+            }
+            if t == "---" || t == "***" || t == "___" { out.append(.rule); i += 1; continue }
+            if t.hasPrefix("#") {
+                let level = t.prefix(while: { $0 == "#" }).count
+                out.append(.heading(level, t.dropFirst(level).trimmingCharacters(in: .whitespaces))); i += 1; continue
+            }
+            if t.hasPrefix(">") { out.append(.quote(t.drop(while: { $0 == ">" || $0 == " " }).description)); i += 1; continue }
+            if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("• ") {
+                out.append(.bullet(indent(raw), String(t.dropFirst(2)))); i += 1; continue
+            }
+            if let r = t.range(of: "^[0-9]+[.)] ", options: .regularExpression) {
+                out.append(.numbered(indent(raw), String(t[r]).trimmingCharacters(in: .whitespaces), String(t[r.upperBound...]))); i += 1; continue
+            }
+            out.append(.para(t)); i += 1
+        }
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            // Older saved explanations have a word-by-word "Literal" gloss; it is no longer shown.
-            ForEach(Array(text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("**Literal:**") }
-                .enumerated()), id: \.offset) { _, raw in
-                row(raw.trimmingCharacters(in: .whitespaces))
-            }
+            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { _, b in block(b) }
         }
     }
 
-    @ViewBuilder func row(_ line: String) -> some View {
-        if line.isEmpty {
-            EmptyView()
-        } else if line.hasPrefix("#") {
-            Text(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces).uppercased())
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 8)
-        } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
-            let body = String(line.dropFirst(2))
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("•").foregroundStyle(.secondary)
-                Text(Self.inline(body, accent: true))
-                if let (word, reading) = Self.learningHead(body) {
+    @ViewBuilder func block(_ b: Block) -> some View {
+        switch b {
+        case .heading(let level, let t):
+            Text(Self.inline(t, accent: false))
+                .font(level <= 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
+                .padding(.top, level <= 2 ? 8 : 4)
+        case .para(let t):
+            HStack(alignment: .firstTextBaseline) {
+                Text(Self.inline(t, accent: true))
+                if let (word, reading) = Self.learningHead(t), t.hasPrefix("**") && t.count < 80 {
                     Spacer(minLength: 0)
                     SpeakButton(text: word, reading: reading, size: 12)
                 }
             }
-        } else if line.hasPrefix("**Translation:**") {
-            Text(Self.inline(line, accent: false)).font(.title3)
-        } else {
-            Text(Self.inline(line, accent: false))
+        case .bullet(let level, let t):
+            item(marker: level == 0 ? "•" : "◦", level: level, t)
+        case .numbered(let level, let n, let t):
+            item(marker: n, level: level, t)
+        case .quote(let t):
+            Text(Self.inline(t, accent: false)).italic().foregroundStyle(.secondary)
+                .padding(.leading, 10).overlay(alignment: .leading) { Rectangle().fill(.secondary.opacity(0.4)).frame(width: 3) }
+        case .table(let rows):
+            Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { ri, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            Text(Self.inline(cell, accent: ri > 0)).font(ri == 0 ? .callout.weight(.semibold) : .callout)
+                        }
+                    }
+                    if ri == 0 { Divider() }
+                }
+            }
+            .padding(8).background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08)))
+        case .code(let c):
+            Text(c).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.1)))
+        case .rule:
+            Divider()
         }
+    }
+
+    func item(marker: String, level: Int, _ t: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(marker).foregroundStyle(.secondary).monospacedDigit()
+            Text(Self.inline(t, accent: true))
+            if let (word, reading) = Self.learningHead(t) {
+                Spacer(minLength: 0)
+                SpeakButton(text: word, reading: reading, size: 12)
+            }
+        }
+        .padding(.leading, CGFloat(level) * 16)
     }
 
     /// "**食べる** (たべる) — …" → ("食べる", "たべる"); nil when the bold text has no Japanese.

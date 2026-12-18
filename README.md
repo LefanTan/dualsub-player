@@ -26,7 +26,7 @@ subtitle files; it plays the ones on your Mac (see [Using it](#using-it)).
 - **Dual subtitles**: the learning language on top, yours below, each with its own size, timing offset and show/hide.
 - **Click to look up**: click, drag or double-click any word. For Japanese: the reading and meanings from a built-in
   dictionary (JMdict), including conjugated forms (忘れてた → 忘れる). For other languages, Explain covers it.
-- **Explain (AI)**: a side panel that breaks the current line down into a translation and its grammar.
+- **Explain (AI)**: asks Claude to "Explain this grammar" for the current line and shows the answer in a side panel.
 - **Episode Prep**: before an episode, the key words (20 by default) and grammar points (10) that matter most for it,
   picked by AI, with real lines from the episode that you can click to jump to. Plus, without AI: *All* lists every
   word in the episode in order, the Grammar tab lists every pattern found, and *Review* collects the words you looked

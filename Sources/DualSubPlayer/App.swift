@@ -286,7 +286,7 @@ enum CommandLineTool {
                     } else {
                         let printed = DataBox()
                         let (text, usage, timing) = try await AI.streamText(instructions: Prompts.explainInstructions,
-                                                                            user: "LINE TO EXPLAIN: \(args[2])", model: AI.explainModel) { t in
+                                                                            user: Prompts.explainUser(args[2]), model: AI.explainModel) { t in
                             let done = printed.string.count
                             if t.count > done { FileHandle.standardOutput.write(Data(String(t.dropFirst(done)).utf8)); printed.append(Data(String(t.dropFirst(done)).utf8)) }
                         }

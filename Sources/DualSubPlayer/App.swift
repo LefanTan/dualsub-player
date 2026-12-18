@@ -73,8 +73,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tipTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["DUALSUB_SELFTEST"] != nil {
+            // Self-tests run in the background: no Dock icon, never activated, windows behind everything else,
+            // so they don't take focus from whoever is using the Mac. Snapshots still capture covered windows.
+            NSApp.setActivationPolicy(.accessory)
+            for delay in [0.1, 0.5, 1.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NSApp.windows.forEach { $0.orderBack(nil) } }
+            }
+        } else {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         DispatchQueue.global(qos: .utility).async { ClaudeCodeCLI.shared.warmUp() }
         MainActor.assumeIsolated { if Speech.naturalVoice { Voicevox.shared.prepare() } }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

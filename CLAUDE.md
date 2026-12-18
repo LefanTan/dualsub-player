@@ -26,6 +26,10 @@ Swift package, SwiftUI + AppKit + AVFoundation. Vibe-coded with Claude Code; the
   `DUALSUB_TEST_VOCAB=1`, `DUALSUB_TEST_VOICE=1`; `DUALSUB_AI_MOCK=1` avoids real AI calls (mock answers are never cached).
 - Command line: `--coverage <video>` (All words / patterns, no AI), `--vocab <video> [--fresh]` (real AI, saves the list).
 - Use a demo clip, not the owner's episodes, for self-tests: debug runs share caches in Application Support.
+- Never take focus while the owner is using the Mac. Self-tests (`DUALSUB_SELFTEST`) run as a background
+  accessory app: no Dock icon, never activated, windows ordered behind everything; snapshots still work. Don't add
+  `NSApp.activate` or `orderFront` to test code. After installing a build, relaunch the app only in the background
+  (`open -g -a …`), and don't open Finder windows or browsers unless asked.
 
 ## Conventions
 

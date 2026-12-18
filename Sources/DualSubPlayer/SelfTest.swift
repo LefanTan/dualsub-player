@@ -648,7 +648,7 @@ enum SelfTest {
             let w = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
             w.title = "Settings"
             w.contentView = host
-            w.orderFront(nil)
+            w.orderBack(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 MainActor.assumeIsolated {
                     let id = CGWindowID(w.windowNumber)

@@ -81,8 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NSApp.windows.forEach { $0.orderBack(nil) } }
             }
         } else {
+            // No NSApp.activate here: a normal launch (Dock, Finder) activates the app anyway, and
+            // `open -g` (used after installing a build) must leave whatever the owner is using in front.
             NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
         }
         DispatchQueue.global(qos: .utility).async { ClaudeCodeCLI.shared.warmUp() }
         MainActor.assumeIsolated { if Speech.naturalVoice { Voicevox.shared.prepare() } }

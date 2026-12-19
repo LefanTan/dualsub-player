@@ -151,6 +151,16 @@ enum KeyHandler {
         if flags == [.command], event.charactersIgnoringModifiers == "c", !inText {
             return PlayerModel.shared.copyForCommandC()
         }
+        // ⌘+ / ⌘− / ⌘0 change the side panels' text size while Explain or Episode Prep is open.
+        if flags == [.command], PlayerModel.shared.explainState != nil || PlayerModel.shared.vocabState != nil,
+           let c = event.charactersIgnoringModifiers {
+            switch c {
+            case "=", "+": PanelText.step(1); return true
+            case "-": PanelText.step(-1); return true
+            case "0": UserDefaults.standard.removeObject(forKey: PanelText.key); return true
+            default: break
+            }
+        }
         if !flags.isEmpty { return false }
         let m = PlayerModel.shared
         // Esc closes the lookup card (even while its search box is focused), else the Vocab or Explain panel.

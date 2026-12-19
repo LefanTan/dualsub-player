@@ -66,6 +66,8 @@ words, known grammar, My level and the lookup history are saved per learning lan
   words in *All*. Words get JLPT levels from `Resources/jlpt.tsv` (Jonathan Waller's lists, CC BY): *All* and the
   lookup card show N5–N1 tags, *All* hides words at or below your level (a checkbox shows them), and Key words skips them
   unless the episode has too few words left. Words not on the lists (names, rare or specialised words) stay untagged.
+- **Side panel text size:** Explain and Episode Prep text defaults to 17 pt (every size in the panels scales with
+  it). Change it in Settings ▸ Subtitles or with ⌘+ / ⌘− while a panel is open; ⌘0 resets.
 - **Explain (G, or the ✨ button / right-click ▸ Explain Grammar)** asks Claude a plain question, the
   way you would in a chat: the line, a blank line, then "Explain this grammar" (with "Answer in <your language>" as
   the system prompt when your language isn't English). The free-form answer is shown as formatted Markdown

@@ -116,6 +116,7 @@ The first build downloads JMdict and builds the dictionary (about 50 MB, not sto
 | F | Full screen |
 | ⌘C | Copy the selection or current line |
 | Esc | Close the lookup card or side panel |
+| ⌘+ / ⌘− | Bigger / smaller text in Explain and Episode Prep (⌘0 resets; also in Settings ▸ Subtitles) |
 | ? | Show all shortcuts (also the ⌨ toolbar button and Help ▸ Keyboard Shortcuts) |
 
 Hover over any button to see what it does and its shortcut.

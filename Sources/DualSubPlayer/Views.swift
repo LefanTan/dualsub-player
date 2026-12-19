@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var model: PlayerModel
+    @AppStorage(PanelText.key) private var panelTextSize = PanelText.defaultSize
     @State private var showSettings = false
     @State private var dropTargeted = false
 
@@ -44,7 +45,9 @@ struct ContentView: View {
                         if model.vocabState != nil { VocabPanel() } else { ExplainPanel() }
                     }
                     .environmentObject(model)
-                    .inspectorColumnWidth(min: 300, ideal: 400, max: 600)
+                    .font(.system(size: PanelText.pt(13)))
+                    .id(panelTextSize)   // re-render every panel view when the text size changes
+                    .inspectorColumnWidth(min: 340, ideal: 480, max: 760)
                 }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
@@ -681,9 +684,9 @@ struct ExplainPanel: View {
             if let st = model.explainState {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("Explain", systemImage: "sparkles").font(.headline)
+                        Label("Explain", systemImage: "sparkles").font(.system(size: PanelText.pt(13), weight: .semibold))
                         Spacer()
-                        if st.fromCache { Text("cached").font(.caption2).foregroundStyle(.secondary) }
+                        if st.fromCache { Text("cached").font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary) }
                         Button { model.copyText(st.line, label: "\(Languages.learnName) line") } label: { Image(systemName: "doc.on.doc") }
                             .buttonStyle(.borderless).help("Copy the \(Languages.learnName) line")
                         if !st.text.isEmpty {
@@ -693,9 +696,9 @@ struct ExplainPanel: View {
                         Button { model.closeExplain() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
                             .help("Close (Esc)")
                     }
-                    Text(st.line).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                    Text(st.line).font(.system(size: PanelText.pt(22), weight: .semibold)).textSelection(.enabled)
                     HStack(spacing: 14) {
-                        SpeakButton(text: st.line, size: 15)
+                        SpeakButton(text: st.line, size: PanelText.pt(15))
                         Button { model.playOriginal(line: st.line) } label: { Label("Play original", systemImage: "play.circle") }
                             .buttonStyle(.borderless)
                             .help("Replay this line's audio from the episode, then return here")
@@ -704,7 +707,7 @@ struct ExplainPanel: View {
                     if !st.text.isEmpty { MarkdownExplanation(text: st.text) }
                     if st.loading {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
+                            ProgressView().controlSize(PanelText.size >= 15 ? .regular : .small)
                             Text(st.text.isEmpty ? "Asking Claude (\(st.model))…" : "Writing…").foregroundStyle(.secondary)
                         }
                     }
@@ -713,7 +716,7 @@ struct ExplainPanel: View {
                         Button("Try Again") { model.explain(line: st.line) }.help("Ask Claude again")
                     }
                     if let t = st.timing {
-                        Text("\(st.model) · \(t.summary)").font(.caption2).foregroundStyle(.tertiary)
+                        Text("\(st.model) · \(t.summary)").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary)
                     }
                 }
                 .textSelection(.enabled)
@@ -726,6 +729,22 @@ struct ExplainPanel: View {
 
 /// Renders the small Markdown dialect the Explain prompt asks for, line by line, so a
 /// half-written answer already looks right while it streams.
+/// Text size of the side panels (Explain, Episode Prep). Sizes in the panels are written for the 13 pt
+/// macOS body size and scaled by `pt`; Settings ▸ General and ⌘+ / ⌘− change it.
+enum PanelText {
+    static let key = "panelTextSize"
+    static let defaultSize: Double = 17
+    static let range: ClosedRange<Double> = 12...26
+    static var size: Double {
+        let v = UserDefaults.standard.double(forKey: key)
+        return v == 0 ? defaultSize : min(max(v, range.lowerBound), range.upperBound)
+    }
+    static func pt(_ base: CGFloat) -> CGFloat { (base * size / 13).rounded() }
+    static func step(_ delta: Double) {
+        UserDefaults.standard.set(min(max(size + delta, range.lowerBound), range.upperBound), forKey: key)
+    }
+}
+
 /// Renders the free-form Markdown answer: headings, paragraphs, bullet and numbered lists (nested), quotes,
 /// tables, code blocks and rules. Bold forms in the learning language are orange and speakable.
 struct MarkdownExplanation: View {
@@ -779,23 +798,24 @@ struct MarkdownExplanation: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: PanelText.pt(8)) {
             ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { _, b in block(b) }
         }
+        .lineSpacing(PanelText.pt(3))
     }
 
     @ViewBuilder func block(_ b: Block) -> some View {
         switch b {
         case .heading(let level, let t):
             Text(Self.inline(t, accent: false))
-                .font(level <= 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
+                .font(level <= 1 ? .system(size: PanelText.pt(15)).weight(.bold) : level == 2 ? .system(size: PanelText.pt(13), weight: .semibold) : .system(size: PanelText.pt(11)).weight(.semibold))
                 .padding(.top, level <= 2 ? 8 : 4)
         case .para(let t):
             HStack(alignment: .firstTextBaseline) {
                 Text(Self.inline(t, accent: true))
                 if let (word, reading) = Self.learningHead(t), t.hasPrefix("**") && t.count < 80 {
                     Spacer(minLength: 0)
-                    SpeakButton(text: word, reading: reading, size: 12)
+                    SpeakButton(text: word, reading: reading, size: PanelText.pt(12))
                 }
             }
         case .bullet(let level, let t):
@@ -810,7 +830,7 @@ struct MarkdownExplanation: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { ri, row in
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(Self.inline(cell, accent: ri > 0)).font(ri == 0 ? .callout.weight(.semibold) : .callout)
+                            Text(Self.inline(cell, accent: ri > 0)).font(ri == 0 ? .system(size: PanelText.pt(12)).weight(.semibold) : .system(size: PanelText.pt(12)))
                         }
                     }
                     if ri == 0 { Divider() }
@@ -818,7 +838,7 @@ struct MarkdownExplanation: View {
             }
             .padding(8).background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08)))
         case .code(let c):
-            Text(c).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            Text(c).font(.system(size: PanelText.pt(12), design: .monospaced)).textSelection(.enabled)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.1)))
         case .rule:
@@ -832,7 +852,7 @@ struct MarkdownExplanation: View {
             Text(Self.inline(t, accent: true))
             if let (word, reading) = Self.learningHead(t) {
                 Spacer(minLength: 0)
-                SpeakButton(text: word, reading: reading, size: 12)
+                SpeakButton(text: word, reading: reading, size: PanelText.pt(12))
             }
         }
         .padding(.leading, CGFloat(level) * 16)
@@ -858,7 +878,7 @@ struct MarkdownExplanation: View {
         guard accent else { return a }
         for run in a.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             a[run.range].foregroundColor = .orange
-            a[run.range].font = .system(size: 16, weight: .semibold)
+            a[run.range].font = .system(size: PanelText.pt(16), weight: .semibold)
         }
         return a
     }
@@ -886,7 +906,7 @@ struct PrepModelMenu: View {
             Divider()
             Button(regenerateTitle) { model.openVocab(regenerate: true) }.disabled(busy)
         } label: {
-            Text(AI.label(AI.prepModel)).font(.caption)
+            Text(AI.label(AI.prepModel)).font(.system(size: PanelText.pt(10)))
         }
         .menuStyle(.borderlessButton).fixedSize()
         .help("New Episode Prep lists: \(EpisodeVocab.wordCount) words and \(EpisodeGrammar.pointCount) grammar points with \(AI.label(AI.prepModel)). Click to change, or to regenerate this list")
@@ -918,7 +938,7 @@ struct VocabPanel: View {
             if let st = model.vocabState {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Label("Episode Prep", systemImage: "character.book.closed").font(.headline).lineLimit(1).fixedSize()
+                        Label("Episode Prep", systemImage: "character.book.closed").font(.system(size: PanelText.pt(13), weight: .semibold)).lineLimit(1).fixedSize()
                         Spacer()
                         PrepModelMenu(busy: st.loading || st.grammarLoading)
                         Button { model.openVocab(regenerate: true) } label: { Image(systemName: "arrow.clockwise") }
@@ -928,7 +948,7 @@ struct VocabPanel: View {
                             .help("Close (Esc)")
                     }
                     Text(model.current?.name ?? st.video.deletingPathExtension().lastPathComponent)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary).lineLimit(2)
                     Picker("", selection: Binding(get: { model.vocabState?.tab ?? .vocab }, set: { model.vocabState?.tab = $0 })) {
                         Text(st.result.map { "Key words \($0.words.count)" } ?? "Key words").tag(PrepTab.vocab)
                         Text(st.grammar.map { "Grammar \($0.count)" } ?? "Grammar").tag(PrepTab.grammar)
@@ -953,13 +973,13 @@ struct VocabPanel: View {
     @ViewBuilder func loading(since: Date, _ text: String, _ hint: String) -> some View {
         TimelineView(.periodic(from: since, by: 1)) { ctx in
             HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(PanelText.size >= 15 ? .regular : .small)
                 Text(text).foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Int(ctx.date.timeIntervalSince(since))) s").monospacedDigit().foregroundStyle(.tertiary)
             }
         }
-        Text(hint).font(.caption).foregroundStyle(.secondary)
+        Text(hint).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
     }
 
     @ViewBuilder func vocab(_ st: VocabState) -> some View {
@@ -973,11 +993,11 @@ struct VocabPanel: View {
         if let r = st.result {
             if let n = r.requested, r.words.count < n {
                 Text("Only \(r.words.count) words found (you asked for \(n)). The All tab lists every word in the episode.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
             }
             ForEach(Array(r.words.enumerated()), id: \.offset) { i, w in VocabCard(index: i + 1, word: w) }
             Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(r.model)) · \(r.candidates) candidates · \(Int(r.seconds.rounded())) s · \(r.usage)")
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary)
         }
     }
 
@@ -993,7 +1013,7 @@ struct VocabPanel: View {
         if let g = st.grammar {
             ForEach(Array(g.enumerated()), id: \.offset) { i, p in GrammarCard(index: i + 1, point: p) }
             if let sec = st.grammarSeconds {
-                Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(st.grammarModel ?? st.result?.model ?? EpisodeGrammar.model)) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.caption2).foregroundStyle(.tertiary)
+                Text("\(st.fromCache ? "Saved list · " : "")made with \(AI.label(st.grammarModel ?? st.result?.model ?? EpisodeGrammar.model)) · \(Int(sec.rounded())) s · \(st.grammarUsage ?? "")").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary)
             }
         }
         PatternsSection(patterns: st.allPatterns)
@@ -1018,10 +1038,10 @@ struct ExampleRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Button { model.jump(to: example) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(EpisodeVocab.timestamp(example.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
+                    Text(EpisodeVocab.timestamp(example.start)).font(.system(size: PanelText.pt(10)).monospacedDigit()).foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(highlighted).font(.system(size: 14))
-                        if let support = example.support { Text(support).font(.caption).foregroundStyle(.secondary) }
+                        Text(highlighted).font(.system(size: PanelText.pt(14)))
+                        if let support = example.support { Text(support).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary) }
                     }
                     .multilineTextAlignment(.leading)
                 }
@@ -1030,7 +1050,7 @@ struct ExampleRow: View {
             }
             .buttonStyle(.plain)
             .help("Jump to \(EpisodeVocab.timestamp(example.start))")
-            SpeakButton(text: example.learn, size: 11)
+            SpeakButton(text: example.learn, size: PanelText.pt(11))
         }
         .padding(.leading, 28)
     }
@@ -1046,23 +1066,23 @@ struct GrammarCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("\(index)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
-                Text(point.pattern).font(.system(size: 18, weight: .semibold)).foregroundStyle(.orange)
+                Text("\(index)").font(.system(size: PanelText.pt(13), weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
+                Text(point.pattern).font(.system(size: PanelText.pt(18), weight: .semibold)).foregroundStyle(.orange)
                 if !point.register.isEmpty {
-                    Text(point.register).font(.caption.weight(.semibold))
+                    Text(point.register).font(.system(size: PanelText.pt(10)).weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Color.accentColor.opacity(0.18)))
                 }
                 Spacer()
             }
-            Text(point.meaning).font(.system(size: 14, weight: .medium)).padding(.leading, 28)
+            Text(point.meaning).font(.system(size: PanelText.pt(14), weight: .medium)).padding(.leading, 28)
             if !point.formation.isEmpty {
-                Text(point.formation).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+                Text(point.formation).font(.system(size: PanelText.pt(12))).foregroundStyle(.secondary).padding(.leading, 28)
             }
             ForEach(point.examples, id: \.self) { e in ExampleRow(example: e) }
             Button(known ? "Known ✓" : "I know this") { model.markGrammarKnown(point.pattern, !known) }
                 .help(known ? "Remove from your known grammar" : "Add to your known grammar; future lists skip it")
-                .controlSize(.small)
+                .controlSize(PanelText.size >= 15 ? .regular : .small)
                 .padding(.leading, 28)
         }
         .padding(10)
@@ -1082,25 +1102,25 @@ struct VocabCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 10) {
-                Text("\(index)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
+                Text("\(index)").font(.system(size: PanelText.pt(13), weight: .semibold)).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 0) {
-                    if !word.reading.isEmpty { Text(word.reading).font(.system(size: 12)).foregroundStyle(.secondary) }
-                    Text(word.word).font(.system(size: 26, weight: .semibold))
+                    if !word.reading.isEmpty { Text(word.reading).font(.system(size: PanelText.pt(12))).foregroundStyle(.secondary) }
+                    Text(word.word).font(.system(size: PanelText.pt(26), weight: .semibold))
                 }
-                SpeakButton(text: word.word, reading: word.reading.isEmpty ? nil : word.reading, size: 15).padding(.bottom, 5)
+                SpeakButton(text: word.word, reading: word.reading.isEmpty ? nil : word.reading, size: PanelText.pt(15)).padding(.bottom, 5)
                 if !word.level.isEmpty {
-                    Text(word.level).font(.caption.weight(.semibold))
+                    Text(word.level).font(.system(size: PanelText.pt(10)).weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Color.accentColor.opacity(0.18)))
                         .padding(.bottom, 5)
                 }
                 Spacer()
-                Text("×\(word.count)").font(.caption).foregroundStyle(.tertiary).padding(.bottom, 5)
+                Text("×\(word.count)").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary).padding(.bottom, 5)
                     .help("Appears \(word.count) times in this episode")
             }
-            Text(word.meaning).font(.system(size: 15, weight: .medium)).padding(.leading, 28)
+            Text(word.meaning).font(.system(size: PanelText.pt(15), weight: .medium)).padding(.leading, 28)
             if !word.note.isEmpty {
-                Text(word.note).font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+                Text(word.note).font(.system(size: PanelText.pt(12))).foregroundStyle(.secondary).padding(.leading, 28)
             }
             ForEach(word.examples, id: \.self) { e in ExampleRow(example: e) }
             HStack(spacing: 12) {
@@ -1109,7 +1129,7 @@ struct VocabCard: View {
                 Button { model.lookup(phrase: word.word) } label: { Label("Dictionary", systemImage: "book") }
                     .help("Look it up in the dictionary")
             }
-            .controlSize(.small)
+            .controlSize(PanelText.size >= 15 ? .regular : .small)
             .padding(.leading, 28)
         }
         .padding(10)
@@ -1203,16 +1223,16 @@ struct AllWordsView: View {
                     .help("Hide words you marked as known")
             }
             Text("\(words.count) words in this episode, in the order they first appear (no AI). Click a time to jump there.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
             if easy > 0 {
                 Toggle("Show \(easy) easier words (your level: \(level.short))", isOn: $showEasy).toggleStyle(.checkbox)
-                    .font(.caption).help("Words on the \(Languages.pack.levelScaleName ?? "level") lists at or below My level (Settings ▸ Languages) are hidden; tick to show them")
+                    .font(.system(size: PanelText.pt(10))).help("Words on the \(Languages.pack.levelScaleName ?? "level") lists at or below My level (Settings ▸ Languages) are hidden; tick to show them")
             }
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(shown) { w in WordRow(word: w, known: !known.isDisjoint(with: w.forms), lookedUp: model.isLookedUp(w.forms)) }
             }
         } else {
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Finding every word…").foregroundStyle(.secondary) }
+            HStack(spacing: 6) { ProgressView().controlSize(PanelText.size >= 15 ? .regular : .small); Text("Finding every word…").foregroundStyle(.secondary) }
         }
     }
 }
@@ -1226,29 +1246,29 @@ struct WordRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { model.jump(to: word.first) } label: {
-                Text(EpisodeVocab.timestamp(word.first.start)).font(.caption.monospacedDigit()).foregroundStyle(Color.accentColor)
+                Text(EpisodeVocab.timestamp(word.first.start)).font(.system(size: PanelText.pt(10)).monospacedDigit()).foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain).frame(width: 36, alignment: .trailing)
             .help("Jump to its first line: \(word.first.learn)")
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(word.word).font(.system(size: 16, weight: .semibold))
-                    if let r = word.reading { Text(r).font(.caption).foregroundStyle(.secondary) }
+                    Text(word.word).font(.system(size: PanelText.pt(16), weight: .semibold))
+                    if let r = word.reading { Text(r).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary) }
                     if let lv = Languages.pack.levelLabel(word.level) {
-                        Text(lv).font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
+                        Text(lv).font(.system(size: PanelText.pt(9), weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(Color.accentColor.opacity(0.25)))
                             .help("\(Languages.pack.levelScaleName ?? "Level") \(lv) vocabulary")
                     }
                     if lookedUp {
-                        Image(systemName: "magnifyingglass").font(.caption2).foregroundStyle(.orange)
+                        Image(systemName: "magnifyingglass").font(.system(size: PanelText.pt(10))).foregroundStyle(.orange)
                             .help("You looked this up while watching")
                     }
                 }
-                Text(word.gloss).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(word.gloss).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 4)
-            Text("×\(word.count)").font(.caption2).foregroundStyle(.tertiary).help("Appears \(word.count) times")
-            SpeakButton(text: word.word, reading: word.reading, size: 11)
+            Text("×\(word.count)").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary).help("Appears \(word.count) times")
+            SpeakButton(text: word.word, reading: word.reading, size: PanelText.pt(11))
             RowIcon(symbol: "book", help: "Look it up in the dictionary") { model.lookup(phrase: word.word) }
             RowIcon(symbol: known ? "checkmark.circle.fill" : "checkmark.circle",
                     help: known ? "Known: click to remove from your known words" : "I know this: add to your known words") {
@@ -1270,9 +1290,9 @@ struct PatternsSection: View {
     var body: some View {
         if let patterns, !patterns.isEmpty {
             Divider().padding(.vertical, 4)
-            Text("Every pattern in this episode (\(patterns.count))").font(.headline)
+            Text("Every pattern in this episode (\(patterns.count))").font(.system(size: PanelText.pt(13), weight: .semibold))
             Text("Found by the app, no AI: conjugations and common patterns with how many lines use them. Explain asks Claude about an example line.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
             ForEach(patterns) { p in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1280,15 +1300,15 @@ struct PatternsSection: View {
                             if expanded.contains(p.id) { expanded.remove(p.id) } else { expanded.insert(p.id) }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: expanded.contains(p.id) ? "chevron.down" : "chevron.right").font(.caption2)
-                                Text(p.label).font(.system(size: 14, weight: .semibold)).foregroundStyle(.orange)
+                                Image(systemName: expanded.contains(p.id) ? "chevron.down" : "chevron.right").font(.system(size: PanelText.pt(10)))
+                                Text(p.label).font(.system(size: PanelText.pt(14), weight: .semibold)).foregroundStyle(.orange)
                             }
                         }
                         .buttonStyle(.plain).help(expanded.contains(p.id) ? "Hide examples" : "Show examples")
                         Spacer()
-                        Text("\(p.count) line\(p.count == 1 ? "" : "s")").font(.caption2).foregroundStyle(.tertiary)
+                        Text("\(p.count) line\(p.count == 1 ? "" : "s")").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary)
                         if let e = p.examples.first {
-                            Button("Explain") { model.explain(line: e.learn) }.controlSize(.small)
+                            Button("Explain") { model.explain(line: e.learn) }.controlSize(PanelText.size >= 15 ? .regular : .small)
                                 .help("Explain the first example line with AI (G); V brings you back here")
                         }
                     }
@@ -1297,7 +1317,7 @@ struct PatternsSection: View {
                 .padding(.vertical, 2)
             }
         } else if patterns == nil {
-            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Finding every pattern…").foregroundStyle(.secondary) }
+            HStack(spacing: 6) { ProgressView().controlSize(PanelText.size >= 15 ? .regular : .small); Text("Finding every pattern…").foregroundStyle(.secondary) }
         }
     }
 }
@@ -1307,15 +1327,15 @@ struct ReviewView: View {
     @EnvironmentObject var model: PlayerModel
 
     var body: some View {
-        Text("Words you looked up in this episode, most recent last.").font(.caption).foregroundStyle(.secondary)
+        Text("Words you looked up in this episode, most recent last.").font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
         ForEach(model.lookedUp) { w in
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(w.word).font(.system(size: 18, weight: .semibold))
-                    if let r = w.reading, r != w.word { Text(r).font(.caption).foregroundStyle(.secondary) }
-                    if w.times > 1 { Text("×\(w.times)").font(.caption2).foregroundStyle(.tertiary).help("Looked up \(w.times) times") }
+                    Text(w.word).font(.system(size: PanelText.pt(18), weight: .semibold))
+                    if let r = w.reading, r != w.word { Text(r).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary) }
+                    if w.times > 1 { Text("×\(w.times)").font(.system(size: PanelText.pt(10))).foregroundStyle(.tertiary).help("Looked up \(w.times) times") }
                     Spacer()
-                    SpeakButton(text: w.word, reading: w.reading, size: 11)
+                    SpeakButton(text: w.word, reading: w.reading, size: PanelText.pt(11))
                     RowIcon(symbol: "book", help: "Look it up in the dictionary") { model.lookup(phrase: w.word) }
                     let known = model.knownWords.contains(w.word)
                     RowIcon(symbol: known ? "checkmark.circle.fill" : "checkmark.circle",
@@ -1324,7 +1344,7 @@ struct ReviewView: View {
                     }
                     RowIcon(symbol: "xmark", help: "Remove from this list") { model.forgetLookup(w.word) }
                 }
-                Text(w.gloss).font(.caption).foregroundStyle(.secondary)
+                Text(w.gloss).font(.system(size: PanelText.pt(10))).foregroundStyle(.secondary)
                 ExampleRow(example: VocabExample(learn: w.line, support: nil, start: w.start))
             }
             .padding(8)

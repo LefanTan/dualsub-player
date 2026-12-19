@@ -42,6 +42,7 @@ struct ShortcutGroup: Identifiable {
         ShortcutGroup(title: "Window", items: [
             Shortcut(keys: "?", action: "Show these shortcuts", test: ("?", 44, true)),
             Shortcut(keys: "Esc", action: "Close the lookup, Explain or Episode Prep", test: ("", 53, false)),
+            Shortcut(keys: "⌘+ / ⌘−", action: "Bigger / smaller text in Explain and Episode Prep (⌘0 resets)"),
             Shortcut(keys: "⌘O", action: "Open a folder"),
             Shortcut(keys: "⌘,", action: "Settings (also the gear button)"),
         ]),

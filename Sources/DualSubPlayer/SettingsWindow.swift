@@ -214,6 +214,7 @@ struct LanguagesPane: View {
 
 struct SubtitlesPane: View {
     @EnvironmentObject var model: PlayerModel
+    @AppStorage(PanelText.key) private var panelTextSize = PanelText.defaultSize
 
     var body: some View {
         Form {
@@ -236,12 +237,20 @@ struct SubtitlesPane: View {
                     Text("\(Int(model.supportFontSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
                 }
             }
+            Section("Explain and Episode Prep") {
+                LabeledContent("Text size") {
+                    Slider(value: $panelTextSize, in: PanelText.range, step: 1) { EmptyView() }
+                        .help("Text size in the Explain and Episode Prep panels (⌘+ / ⌘− while one is open)")
+                    Text("\(Int(panelTextSize)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+                HelpText("While a panel is open, ⌘+ and ⌘− change it too; ⌘0 goes back to \(Int(PanelText.defaultSize)) pt.")
+            }
             Section("Timing") {
                 Toggle("Line up \(Languages.learnName) subtitles with the audio for new videos", isOn: Binding(get: { model.autoAlign }, set: { model.autoAlign = $0 }))
                     .help("Match \(Languages.learnName) subtitle timing to the speech when a video opens")
                 HelpText("Fine-tune any video with [ and ] (\(Languages.learnName)) or ⇧[ and ⇧] (\(Languages.supportName)); each video keeps its own timing. Subtitle sources and per-video timing are in the toolbar's subtitle button.")
             }
-            ResetSection(area: "Subtitle", keys: ["showJA", "showEN", "jaFontSize", "enFontSize", "autoAlign"]) { model.showFurigana = false }
+            ResetSection(area: "Subtitle", keys: ["showJA", "showEN", "jaFontSize", "enFontSize", "autoAlign", PanelText.key]) { model.showFurigana = false }
         }
         .formStyle(.grouped)
     }
